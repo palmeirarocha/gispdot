@@ -1,19 +1,58 @@
 # GISP Dot
 
-Protótipo responsivo para gestão de ponto e jornada, com áreas administrativa e do colaborador, navegação entre painéis e temas claro/escuro.
+Aplicação web para gestão de jornadas, colaboradores e marcações de ponto. A interface usa Vite/TypeScript; autenticação, banco e isolamento multiempresa usam Supabase.
 
-## Executar
+## Rodar localmente
 
-Abra `index.html` no navegador ou inicie um servidor estático na raiz do projeto:
+1. Instale Node.js 20.19+ ou 22.12+.
+2. Crie um projeto Supabase e copie `.env.example` para `.env`.
+3. Configure `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` com a URL do projeto e a chave publicável (anon).
+4. Aplique a migração e inicie a aplicação:
 
 ```sh
-python3 -m http.server 8000
+npm ci
+npx supabase login
+npx supabase link --project-ref SEU_PROJECT_REF
+npx supabase db push
+npm run dev
 ```
 
-Acesse `http://localhost:8000`. Não há dependências de build.
+Abra o endereço local mostrado pelo Vite. Nunca use uma chave `service_role` ou `sb_secret_*` em variáveis `VITE_*` ou no navegador.
 
-## Estado atual
+## Configuração do Supabase
 
-Esta versão é uma demonstração de interface: os dados apresentados são ilustrativos e as marcações feitas pelo colaborador ficam somente no armazenamento local do navegador. Autenticação, persistência de produção, cálculos oficiais e exportação ainda precisam de um backend.
+- Habilite autenticação por e-mail e defina os URLs de redirecionamento para o endereço local e o domínio publicado.
+- A primeira conta cria a empresa e recebe o perfil de administradora.
+- Configure SMTP próprio para convites e recuperação de senha em produção; o serviço de e-mail padrão do Supabase tem limites para desenvolvimento.
+- Publique a Edge Function que envia convites:
 
-A integração Uazapi ainda não está conectada. Tokens da instância e de administrador devem ser mantidos no servidor, nunca enviados ou armazenados no navegador.
+```sh
+npx supabase functions deploy invite-member
+npx supabase secrets set GISP_DOT_APP_URL=https://SEU_DOMINIO
+```
+
+A função verifica o JWT e a função administrativa na empresa antes de usar a chave privilegiada, que permanece apenas no ambiente Supabase.
+
+## Cloudflare Pages
+
+Conecte este repositório e a branch `main` a um projeto Pages:
+
+- Comando de build: `npm run build`
+- Diretório de saída: `dist`
+- Variáveis de build: `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`
+
+Use a URL e a chave publicável do projeto Supabase. Depois de criar o endereço Pages, inclua-o também nos URLs de redirecionamento de autenticação e configure `GISP_DOT_APP_URL` com esse endereço.
+
+## O que já está conectado
+
+- Cadastro, login, recuperação de senha e onboarding da empresa.
+- Empresas, membros, jornadas e eventos de ponto persistidos no Postgres.
+- Separação de dados por empresa com RLS; cada colaborador consulta apenas suas próprias marcações.
+- Entrada, início/retorno de intervalo e saída validados no servidor. Os eventos de ponto são somente de inclusão e não podem ser alterados ou apagados pela aplicação.
+- Geolocalização opcional capturada somente após a ação explícita de registrar ponto; coordenadas e precisão aproximada ficam vinculadas ao evento. Se a pessoa negar a permissão ou o GPS falhar, o ponto é salvo sem coordenadas e esse resultado fica registrado.
+- Convites de colaboradores por e-mail via Edge Function.
+- Visão administrativa e individual calculadas a partir dos dados reais, com tema claro/escuro.
+
+As coordenadas são uma referência fornecida pelo navegador e podem ser imprecisas ou falsificadas; não são prova antifraude nem rastreamento contínuo. A pessoa precisa permitir geolocalização no navegador e o site deve estar em HTTPS (localhost também é aceito para desenvolvimento). O mapa abre externamente no OpenStreetMap.
+
+O fluxo por WhatsApp/Uazapi, ajustes auditáveis de ponto, regras completas de banco de horas e relatórios legais ainda não estão implementados. Defina acesso e retenção dos dados de localização e valide requisitos trabalhistas e de LGPD antes de usar para controle oficial de jornada.
