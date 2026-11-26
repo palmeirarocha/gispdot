@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>GISP Dot — Gestão de jornada</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7fb;
+      --surface: #fff;
+      --surface-soft: #fafbfe;
+      --text: #20243a;
+      --muted: #85899c;
+      --line: #eceef4;
+      --primary: #635bdb;
+      --primary-soft: #efedff;
+      --green: #28a879;
+      --green-soft: #e8f7f0;
+      --orange: #e89536;
+      --orange-soft: #fff4e5;
+      --red: #df6269;
+      --red-soft: #fff0f0;
+      --shadow: 0 12px 32px rgb(34 40 72 / 5%);
+      --sidebar: 250px;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #151722;
+      --surface: #1e202d;
+      --surface-soft: #252735;
+      --text: #f1f1f7;
+      --muted: #a0a3b5;
+      --line: #323443;
+      --primary: #a29aff;
+      --primary-soft: #302d4d;
+      --green: #66d0a6;
+      --green-soft: #203b34;
+      --orange: #efb569;
+      --orange-soft: #3a3023;
+      --red: #ed858a;
+      --red-soft: #3d292d;
+      --shadow: 0 12px 32px rgb(0 0 0 / 14%);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select { font: inherit; }
+    button { color: inherit; }
+    .app { min-height: 100vh; }
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 20;
+      display: flex;
+      width: var(--sidebar);
+      flex-direction: column;
+      padding: 27px 17px 18px;
+      border-right: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 10px; margin-bottom: 38px; }
+    .brand-mark {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      border-radius: 12px;
+      background: var(--primary);
+      color: white;
+    }
+    .brand-mark svg { width: 21px; height: 21px; }
+    .brand-name { font-size: 19px; font-weight: 750; letter-spacing: -.7px; }
+    .brand-name span { color: var(--primary); }
+    .nav-label { padding: 0 12px; margin: 0 0 10px; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: 1.15px; text-transform: uppercase; }
+    .nav-list { display: grid; gap: 5px; }
+    .nav-link {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 12px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      text-align: left;
+      transition: background .18s, color .18s;
+    }
+    .nav-link:hover { background: var(--surface-soft); color: var(--text); }
+    .nav-link.active { background: var(--primary-soft); color: var(--primary); font-weight: 650; }
+    .nav-link svg { width: 18px; height: 18px; flex: 0 0 auto; }
+    .nav-link .nav-badge { margin-left: auto; padding: 2px 7px; border-radius: 20px; background: var(--red-soft); color: var(--red); font-size: 10px; font-weight: 700; }
+    .sidebar-spacer { flex: 1; }
+    .sidebar-bottom { display: grid; gap: 12px; }
+    .sidebar-divider { height: 1px; background: var(--line); }
+    .mode-switch {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface-soft);
+    }
+    .avatar {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      flex: 0 0 auto;
+      place-items: center;
+      border-radius: 50%;
+      background: #e9e7ff;
+      color: #5e56c8;
+      font-size: 12px;
+      font-weight: 750;
+    }
+    .avatar.green { background: var(--green-soft); color: var(--green); }
+    .user-info { min-width: 0; flex: 1; }
+    .user-info strong, .user-info small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .user-info strong { font-size: 12px; }
+    .user-info small { margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .switch-button {
+      padding: 5px 7px;
+      border: 0;
+      border-radius: 7px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      cursor: pointer;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .workspace { min-height: 100vh; margin-left: var(--sidebar); }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      display: flex;
+      height: 76px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 42px;
+      border-bottom: 1px solid var(--line);
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      backdrop-filter: blur(14px);
+    }
+    .breadcrumb { color: var(--muted); font-size: 12px; }
+    .breadcrumb strong { color: var(--text); font-weight: 650; }
+    .top-actions { display: flex; align-items: center; gap: 13px; }
+    .icon-button {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .icon-button:hover { color: var(--primary); border-color: var(--primary); }
+    .icon-button svg { width: 17px; height: 17px; }
+    .top-date { color: var(--muted); font-size: 12px; }
+    .menu-toggle { display: none; }
+    main { max-width: 1500px; padding: 34px 42px 48px; margin: 0 auto; }
+    .page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 27px; }
+    .eyebrow { margin-bottom: 5px; color: var(--primary); font-size: 11px; font-weight: 750; letter-spacing: .8px; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(24px, 2.4vw, 31px); font-weight: 720; letter-spacing: -1.1px; line-height: 1.2; }
+    .subtitle { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+    .button {
+      display: inline-flex;
+      min-height: 40px;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 650;
+      transition: transform .16s, box-shadow .16s;
+    }
+    .button:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+    .button svg { width: 16px; height: 16px; }
+    .button.primary { border-color: var(--primary); background: var(--primary); color: #fff; }
+    .button.subtle { border-color: transparent; background: var(--primary-soft); color: var(--primary); }
+    .button:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+    .grid { display: grid; gap: 18px; }
+    .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 19px; }
+    .card { min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); box-shadow: var(--shadow); }
+    .metric-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .metric-label { color: var(--muted); font-size: 12px; font-weight: 550; }
+    .metric-icon { display: grid; width: 35px; height: 35px; place-items: center; border-radius: 11px; background: var(--primary-soft); color: var(--primary); }
+    .metric-icon.green { background: var(--green-soft); color: var(--green); }
+    .metric-icon.orange { background: var(--orange-soft); color: var(--orange); }
+    .metric-icon.red { background: var(--red-soft); color: var(--red); }
+    .metric-icon svg { width: 17px; height: 17px; }
+    .metric-value { margin-top: 16px; font-size: 27px; font-weight: 730; letter-spacing: -1px; }
+    .metric-note { margin-top: 4px; color: var(--muted); font-size: 11px; }
+    .metric-note .positive { color: var(--green); font-weight: 650; }
+    .content-grid { grid-template-columns: minmax(0, 1.55fr) minmax(290px, .9fr); margin-bottom: 19px; }
+    .card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 19px; }
+    .card-heading h2 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -.2px; }
+    .card-heading p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+    .select-small { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 11px; }
+    .chart-wrap { height: 222px; }
+    .chart-wrap svg { width: 100%; height: 100%; overflow: visible; }
+    .chart-gridline { stroke: var(--line); stroke-dasharray: 4 5; stroke-width: 1; }
+    .chart-label { fill: var(--muted); font-size: 10px; }
+    .chart-fill { fill: url(#chartFill); }
+    .chart-line { fill: none; stroke: var(--primary); stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }
+    .chart-dot { fill: var(--surface); stroke: var(--primary); stroke-width: 3; }
+    .chart-tooltip { fill: var(--text); font-size: 10px; font-weight: 700; }
+    .legend { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 10px; }
+    .legend-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+    .status-summary { display: grid; gap: 17px; }
+    .status-row { display: grid; grid-template-columns: 35px 1fr auto; align-items: center; gap: 11px; }
+    .status-row .metric-icon { width: 34px; height: 34px; }
+    .status-row strong { display: block; font-size: 12px; }
+    .status-row small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+    .status-count { font-size: 16px; font-weight: 700; }
+    .progress { height: 5px; overflow: hidden; border-radius: 8px; background: var(--line); }
+    .progress > span { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+    .status-total { margin-top: 2px; }
+    .table-card { padding: 0; overflow: hidden; }
+    .table-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 19px 21px; }
+    .table-heading h2 { margin: 0; font-size: 14px; }
+    .table-heading p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+    th { padding: 11px 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--surface-soft); color: var(--muted); font-size: 10px; font-weight: 650; text-align: left; }
+    td { padding: 13px 20px; border-bottom: 1px solid var(--line); font-size: 11px; }
+    tr:last-child td { border-bottom: 0; }
+    .person-cell { display: flex; align-items: center; gap: 9px; }
+    .person-cell .avatar { width: 30px; height: 30px; font-size: 10px; }
+    .person-cell strong { display: block; font-size: 11px; }
+    .person-cell small { display: block; color: var(--muted); font-size: 10px; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 20px; font-size: 10px; font-weight: 650; }
+    .pill::before { width: 5px; height: 5px; border-radius: 50%; background: currentColor; content: ""; }
+    .pill.green { background: var(--green-soft); color: var(--green); }
+    .pill.orange { background: var(--orange-soft); color: var(--orange); }
+    .pill.red { background: var(--red-soft); color: var(--red); }
+    .pill.gray { background: var(--surface-soft); color: var(--muted); }
+    .view-actions { display: flex; gap: 8px; }
+    .search {
+      width: min(230px, 40vw);
+      height: 38px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      outline: none;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 11px;
+    }
+    .search:focus { border-color: var(--primary); }
+    .employee-grid { grid-template-columns: minmax(0, 1.25fr) minmax(290px, .75fr); }
+    .clock-card { position: relative; overflow: hidden; padding: 27px; background: linear-gradient(135deg, var(--surface), var(--primary-soft)); }
+    .clock-card::after { position: absolute; top: -82px; right: -75px; width: 220px; height: 220px; border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent); border-radius: 50%; content: ""; }
+    .clock-card::before { position: absolute; top: -47px; right: -39px; width: 150px; height: 150px; border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent); border-radius: 50%; content: ""; }
+    .clock-card > * { position: relative; z-index: 1; }
+    .clock-live { margin-top: 23px; font-size: clamp(42px, 6vw, 62px); font-weight: 720; letter-spacing: -3px; line-height: 1; }
+    .clock-date { margin-top: 7px; color: var(--muted); font-size: 12px; }
+    .clock-status { display: inline-flex; align-items: center; gap: 7px; margin-top: 19px; padding: 6px 10px; border-radius: 20px; background: var(--surface); color: var(--muted); font-size: 10px; font-weight: 650; }
+    .clock-status .status-light { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+    .clock-status.on { color: var(--green); }
+    .clock-status.on .status-light { background: var(--green); }
+    .clock-controls { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 23px; }
+    .clock-controls .button { min-height: 43px; }
+    .timeline { display: grid; gap: 0; }
+    .timeline-item { position: relative; display: grid; grid-template-columns: 17px 1fr auto; gap: 11px; padding-bottom: 22px; }
+    .timeline-item:not(:last-child)::after { position: absolute; top: 14px; bottom: 0; left: 6px; width: 1px; background: var(--line); content: ""; }
+    .timeline-dot { z-index: 1; width: 13px; height: 13px; margin-top: 2px; border: 3px solid var(--primary); border-radius: 50%; background: var(--surface); }
+    .timeline-item strong { display: block; font-size: 11px; }
+    .timeline-item small { color: var(--muted); font-size: 10px; }
+    .timeline-item time { color: var(--muted); font-size: 11px; font-weight: 650; }
+    .summary-list { display: grid; gap: 15px; }
+    .summary-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11px; }
+    .summary-line span:first-child { color: var(--muted); }
+    .summary-line strong { font-size: 12px; }
+    .whatsapp-card { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 20px; }
+    .whatsapp-brand { display: flex; align-items: center; gap: 13px; }
+    .whatsapp-logo { display: grid; width: 46px; height: 46px; place-items: center; border-radius: 14px; background: var(--green-soft); color: var(--green); }
+    .whatsapp-logo svg { width: 25px; height: 25px; }
+    .whatsapp-brand h2 { margin: 0; font-size: 15px; }
+    .whatsapp-brand p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+    .integration-status { color: var(--orange); background: var(--orange-soft); }
+    .info-box { padding: 15px 16px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-soft); color: var(--muted); font-size: 11px; }
+    .info-box strong { display: block; margin-bottom: 5px; color: var(--text); font-size: 11px; }
+    .step-list { display: grid; gap: 13px; margin: 20px 0 0; padding: 0; list-style: none; }
+    .step-list li { display: flex; align-items: flex-start; gap: 10px; color: var(--muted); font-size: 11px; }
+    .step-number { display: grid; width: 22px; height: 22px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: var(--primary-soft); color: var(--primary); font-size: 10px; font-weight: 750; }
+    .step-list strong { color: var(--text); }
+    .integration-note { margin-top: 18px; border-left: 3px solid var(--orange); }
+    .empty-state { padding: 28px; color: var(--muted); text-align: center; }
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 50;
+      max-width: min(360px, calc(100vw - 32px));
+      padding: 12px 16px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+      transition: .2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .mobile-overlay { display: none; }
+    @media (max-width: 1100px) {
+      :root { --sidebar: 220px; }
+      .topbar { padding: 0 28px; }
+      main { padding: 29px 28px 40px; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .content-grid { grid-template-columns: minmax(0, 1.3fr) minmax(250px, .8fr); gap: 14px; }
+    }
+    @media (max-width: 760px) {
+      :root { --sidebar: 250px; }
+      .sidebar { transform: translateX(-100%); transition: transform .22s ease; box-shadow: var(--shadow); }
+      .sidebar.open { transform: translateX(0); }
+      .mobile-overlay.show { position: fixed; inset: 0; z-index: 15; display: block; background: rgb(18 20 34 / 35%); }
+      .workspace { margin-left: 0; }
+      .topbar { height: 64px; padding: 0 17px; }
+      .menu-toggle { display: grid; }
+      .topbar-left { display: flex; align-items: center; gap: 11px; }
+      .top-date { display: none; }
+      main { padding: 25px 17px 36px; }
+      .page-heading { align-items: flex-start; margin-bottom: 21px; }
+      .page-heading .button { min-height: 37px; padding: 0 10px; }
+      .content-grid, .employee-grid { grid-template-columns: 1fr; }
+      .chart-wrap { height: 205px; }
+    }
+    @media (max-width: 480px) {
+      .metrics { gap: 10px; }
+      .card { padding: 15px; }
+      .metric-value { font-size: 23px; }
+      .table-card { padding: 0; }
+      .table-heading { align-items: flex-start; padding: 16px; }
+      .view-actions { flex-direction: column; align-items: stretch; }
+      .search { width: 100%; }
+      .page-heading { gap: 10px; }
+      .page-heading .button span { display: none; }
+      .clock-card { padding: 20px; }
+      .whatsapp-card { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5v4M12 12l3.2 2M19.2 8.2l1.2-1.2M4.8 8.2 3.6 7M5 18.5h14M7.5 18.5a7.5 7.5 0 1 1 9 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="brand-name">GISP <span>Dot</span></div>
+      </div>
+      <p class="nav-label" id="navLabel">Menu principal</p>
+      <nav class="nav-list" id="navList" aria-label="Navegação principal"></nav>
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-bottom">
+        <div class="sidebar-divider"></div>
+        <div class="mode-switch">
+          <div class="avatar" id="profileAvatar">MC</div>
+          <div class="user-info"><strong id="profileName">Marina Costa</strong><small id="profileRole">Administradora</small></div>
+          <button class="switch-button" id="switchMode" type="button">Funcionário</button>
+        </div>
+      </div>
+    </aside>
+    <button class="mobile-overlay" id="mobileOverlay" aria-label="Fechar menu"></button>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-button menu-toggle" id="menuToggle" aria-label="Abrir menu">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+          <div class="breadcrumb">Acme Studio <span aria-hidden="true">/</span> <strong id="crumb">Visão geral</strong></div>
+        </div>
+        <div class="top-actions">
+          <span class="top-date" id="todayDate"></span>
+          <button class="icon-button" id="themeToggle" type="button" aria-label="Ativar tema escuro" title="Alternar tema"></button>
+        </div>
+      </header>
+      <main id="main"></main>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+  <script>
+    const icons = {
+      grid: '<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>',
+      users: '<svg viewBox="0 0 24 24" fill="none"><path d="M16 20v-1.7a3.3 3.3 0 0 0-3.3-3.3H6.3A3.3 3.3 0 0 0 3 18.3V20M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM16 4.2a3.5 3.5 0 0 1 0 6.8M21 20v-1.7a3.3 3.3 0 0 0-2.5-3.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+      clock: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      chart: '<svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5 6V5m5 11v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="6.5" cy="8" r="1" fill="currentColor"/><circle cx="11.5" cy="3" r="1" fill="currentColor"/><circle cx="16.5" cy="10" r="1" fill="currentColor"/></svg>',
+      phone: '<svg viewBox="0 0 24 24" fill="none"><path d="M20 11.5a7.5 7.5 0 0 1-11.2 6.5L4 19l1.1-4.4A7.5 7.5 0 1 1 20 11.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 8.5c.3 2.5 1.5 3.7 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+      sun: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.5v2m0 15v2m9.5-9.5h-2m-15 0h-2m16.2-6.7-1.4 1.4m-10.6 10.6-1.4 1.4m13.4 0-1.4-1.4M6.7 6.7 5.3 5.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+      moon: '<svg viewBox="0 0 24 24" fill="none"><path d="M20.2 15.2A8.4 8.4 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+      plus: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+      download: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5v11m0 0 4-4m-4 4-4-4M4.5 17v3h15v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      check: '<svg viewBox="0 0 24 24" fill="none"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      pause: '<svg viewBox="0 0 24 24" fill="none"><path d="M8 5v14m8-14v14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+      play: '<svg viewBox="0 0 24 24" fill="none"><path d="m8 5 11 7-11 7V5Z" fill="currentColor"/></svg>',
+      search: '<svg viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.3" stroke="currentColor" stroke-width="1.7"/><path d="m15.5 15.5 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>'
+    };
+
+    const people = [
+      { initials: 'AF', name: 'Ana Ferreira', role: 'Design', in: '08:52', out: '—', hours: '04h 12m', status: 'Em expediente', type: 'green' },
+      { initials: 'RM', name: 'Rafael Mendes', role: 'Desenvolvimento', in: '09:04', out: '—', hours: '04h 00m', status: 'Em expediente', type: 'green' },
+      { initials: 'BC', name: 'Beatriz Costa', role: 'Atendimento', in: '09:21', out: '—', hours: '03h 43m', status: 'Atraso', type: 'orange' },
+      { initials: 'LS', name: 'Lucas Silva', role: 'Operações', in: '08:47', out: '12:03', hours: '04h 05m', status: 'Intervalo', type: 'orange' },
+      { initials: 'CM', name: 'Camila Martins', role: 'Financeiro', in: '—', out: '—', hours: '—', status: 'Não registrado', type: 'gray' }
+    ];
+
+    const adminNav = [
+      { id: 'overview', label: 'Visão geral', icon: 'grid' },
+      { id: 'team', label: 'Colaboradores', icon: 'users', badge: '28' },
+      { id: 'schedules', label: 'Jornadas', icon: 'clock' },
+      { id: 'reports', label: 'Relatórios', icon: 'chart' },
+      { id: 'whatsapp', label: 'Ponto via WhatsApp', icon: 'phone' }
+    ];
+    let isEmployee = false;
+    let currentView = 'overview';
+    let currentToast;
+    const storedTheme = localStorage.getItem('horas-theme');
+    let theme = storedTheme === 'dark' ? 'dark' : 'light';
+    const savedPunches = localStorage.getItem('horas-punches');
+    let punches = savedPunches ? JSON.parse(savedPunches) : [];
+
+    function setTheme(next) {
+      theme = next;
+      document.documentElement.dataset.theme = theme;
+      document.getElementById('themeToggle').innerHTML = theme === 'light' ? icons.moon : icons.sun;
+      document.getElementById('themeToggle').setAttribute('aria-label', theme === 'light' ? 'Ativar tema escuro' : 'Ativar tema claro');
+      document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#f6f7fb' : '#151722';
+      localStorage.setItem('horas-theme', theme);
+    }
+
+    function dateText(date = new Date()) {
+      return new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(date);
+    }
+    function timeText(date = new Date()) {
+      return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(date);
+    }
+    function escapeHTML(value) {
+      return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+    }
+    function toast(message) {
+      const box = document.getElementById('toast');
+      box.textContent = message;
+      box.classList.add('show');
+      clearTimeout(currentToast);
+      currentToast = setTimeout(() => box.classList.remove('show'), 2800);
+    }
+    function heading(title, subtitle, action = '') {
+      return `<div class="page-heading"><div><div class="eyebrow">${isEmployee ? 'Área do colaborador' : 'Área administrativa'}</div><h1>${title}</h1><p class="subtitle">${subtitle}</p></div>${action}</div>`;
+    }
+    function metric(label, value, note, icon, color = '') {
+      return `<article class="card"><div class="metric-top"><span class="metric-label">${label}</span><span class="metric-icon ${color}">${icons[icon]}</span></div><div class="metric-value">${value}</div><div class="metric-note">${note}</div></article>`;
+    }
+    function chartCard() {
+      return `<section class="card">
+        <div class="card-heading"><div><h2>Horas trabalhadas</h2><p>Resumo da equipe nesta semana</p></div><select class="select-small" aria-label="Período do gráfico"><option>Esta semana</option><option>Semana passada</option></select></div>
+        <div class="chart-wrap"><svg viewBox="0 0 640 230" role="img" aria-label="Gráfico de horas trabalhadas de segunda a domingo">
+          <defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".2"/><stop offset="100%" stop-color="var(--primary)" stop-opacity="0"/></linearGradient></defs>
+          <line class="chart-gridline" x1="42" y1="28" x2="620" y2="28"/><line class="chart-gridline" x1="42" y1="78" x2="620" y2="78"/><line class="chart-gridline" x1="42" y1="128" x2="620" y2="128"/><line class="chart-gridline" x1="42" y1="178" x2="620" y2="178"/>
+          <text class="chart-label" x="3" y="31">160h</text><text class="chart-label" x="3" y="81">120h</text><text class="chart-label" x="10" y="131">80h</text><text class="chart-label" x="10" y="181">40h</text>
+          <path class="chart-fill" d="M55 112 L145 90 L235 101 L325 59 L415 74 L505 126 L595 145 L595 180 L55 180Z"/>
+          <path class="chart-line" d="M55 112 L145 90 L235 101 L325 59 L415 74 L505 126 L595 145"/>
+          <circle class="chart-dot" cx="55" cy="112" r="4"/><circle class="chart-dot" cx="145" cy="90" r="4"/><circle class="chart-dot" cx="235" cy="101" r="4"/><circle class="chart-dot" cx="325" cy="59" r="4"/><circle class="chart-dot" cx="415" cy="74" r="4"/><circle class="chart-dot" cx="505" cy="126" r="4"/><circle class="chart-dot" cx="595" cy="145" r="4"/>
+          <text class="chart-label" x="47" y="205">Seg</text><text class="chart-label" x="137" y="205">Ter</text><text class="chart-label" x="227" y="205">Qua</text><text class="chart-label" x="317" y="205">Qui</text><text class="chart-label" x="407" y="205">Sex</text><text class="chart-label" x="497" y="205">Sáb</text><text class="chart-label" x="587" y="205">Dom</text>
+        </svg></div>
+      </section>`;
+    }
+    function statusCard() {
+      return `<section class="card"><div class="card-heading"><div><h2>Hoje na equipe</h2><p>Resumo dos registros de ponto</p></div><span class="legend"><span class="legend-dot"></span>28 pessoas</span></div>
+        <div class="status-summary">
+          <div class="status-row"><span class="metric-icon green">${icons.check}</span><div><strong>Em expediente</strong><small>Registros ativos</small></div><span class="status-count">24</span></div>
+          <div class="progress"><span style="width:86%;background:var(--green)"></span></div>
+          <div class="status-row"><span class="metric-icon orange">${icons.clock}</span><div><strong>Atrasos</strong><small>Após 09:00</small></div><span class="status-count">2</span></div>
+          <div class="progress"><span style="width:18%;background:var(--orange)"></span></div>
+          <div class="status-row"><span class="metric-icon red">${icons.users}</span><div><strong>Sem registro</strong><small>Aguardando entrada</small></div><span class="status-count">2</span></div>
+          <div class="progress"><span style="width:10%;background:var(--red)"></span></div>
+        </div>
+      </section>`;
+    }
+    function attendanceTable(rows = people, compact = false) {
+      const body = rows.map(person => `<tr>
+        <td><div class="person-cell"><span class="avatar ${person.type === 'green' ? 'green' : ''}">${person.initials}</span><div><strong>${person.name}</strong><small>${person.role}</small></div></div></td>
+        <td>${person.in}</td>${compact ? '' : `<td>${person.out}</td>`}<td>${person.hours}</td>
+        <td><span class="pill ${person.type}">${person.status}</span></td>
+      </tr>`).join('');
+      return `<div class="table-wrap"><table><thead><tr><th>COLABORADOR</th><th>ENTRADA</th>${compact ? '' : '<th>SAÍDA / INTERVALO</th>'}<th>HORAS</th><th>STATUS</th></tr></thead><tbody>${body || '<tr><td colspan="5"><div class="empty-state">Nenhum colaborador encontrado.</div></td></tr>'}</tbody></table></div>`;
+    }
+    function overviewView() {
+      const action = !isEmployee ? `<button class="button primary" data-action="add-person">${icons.plus}<span>Adicionar colaborador</span></button>` : '';
+      return `${heading(isEmployee ? 'Olá, Marina 👋' : 'Bom dia, Marina 👋', isEmployee ? `Tudo certo para hoje? ${dateText()}.` : `Aqui está o resumo da sua equipe para ${dateText()}.`, action)}
+        ${isEmployee ? employeeDashboard() : `<div class="grid metrics">
+          ${metric('Presentes hoje', '24 <span style="font-size:13px;font-weight:550;color:var(--muted)">/ 28</span>', '<span class="positive">+2</span> em relação à semana passada', 'users', 'green')}
+          ${metric('Horas registradas', '186h 24m', '<span class="positive">+8,4%</span> nesta semana', 'clock')}
+          ${metric('Atrasos hoje', '02', '1 a menos que ontem', 'clock', 'orange')}
+          ${metric('Banco de horas', '+12h 40m', 'Saldo acumulado da equipe', 'chart', 'red')}
+        </div>
+        <div class="grid content-grid">${chartCard()}${statusCard()}</div>
+        <section class="card table-card"><div class="table-heading"><div><h2>Registros de hoje</h2><p>Acompanhe a jornada da equipe em tempo real</p></div><button class="button subtle" data-view="team">Ver equipe</button></div>${attendanceTable(people.slice(0, 4), true)}</section>`}`;
+    }
+    function employeeDashboard() {
+      const state = punches.at(-1)?.type ?? 'idle';
+      const actions = state === 'idle'
+        ? `<button class="button primary" data-punch="start">${icons.play}Registrar entrada</button>`
+        : state === 'start'
+          ? `<button class="button" data-punch="break">${icons.pause}Iniciar intervalo</button><button class="button primary" data-punch="finish">${icons.check}Encerrar jornada</button>`
+          : state === 'break'
+            ? `<button class="button primary" data-punch="return">${icons.play}Voltar do intervalo</button>`
+            : `<button class="button subtle" disabled>${icons.check}Jornada encerrada</button>`;
+      const punchRows = [...punches].reverse().map(item => {
+        const names = { start: 'Entrada registrada', break: 'Intervalo iniciado', return: 'Retorno do intervalo', finish: 'Jornada encerrada' };
+        const date = new Date(item.time);
+        return `<div class="timeline-item"><span class="timeline-dot"></span><div><strong>${names[item.type]}</strong><small>Registro realizado neste dispositivo</small></div><time>${timeText(date).slice(0, 5)}</time></div>`;
+      }).join('');
+      const totalPunches = punches.filter(p => p.type === 'start').length;
+      return `<div class="grid employee-grid">
+        <section class="card clock-card"><div class="card-heading"><div><h2>Meu ponto</h2><p>Registre sua jornada com um toque</p></div>${icons.clock}</div>
+          <div class="clock-live" id="clockLive">${timeText().slice(0, 5)}</div><div class="clock-date">${dateText()}</div>
+          <div class="clock-status ${state === 'start' || state === 'return' ? 'on' : ''}"><span class="status-light"></span>${state === 'start' || state === 'return' ? 'Jornada em andamento' : state === 'break' ? 'Em intervalo' : state === 'finish' ? 'Jornada encerrada' : 'Aguardando registro'}</div>
+          <div class="clock-controls">${actions}</div>
+        </section>
+        <section class="card"><div class="card-heading"><div><h2>Resumo de hoje</h2><p>${dateText().replace(/^./, char => char.toUpperCase())}</p></div><span class="metric-icon">${icons.chart}</span></div>
+          <div class="summary-list"><div class="summary-line"><span>Jornada prevista</span><strong>09:00 — 18:00</strong></div><div class="summary-line"><span>Horas trabalhadas</span><strong>${state === 'idle' ? '—' : '04h 12m'}</strong></div><div class="summary-line"><span>Intervalo</span><strong>01h 00m</strong></div><div class="summary-line"><span>Banco de horas</span><strong style="color:var(--green)">+02h 15m</strong></div></div>
+        </section>
+        <section class="card">        <div class="card-heading"><div><h2>Marcações de hoje</h2><p>Seu histórico de registros</p></div><span class="pill gray">${totalPunches} ${totalPunches === 1 ? 'registro' : 'registros'}</span></div>
+          ${punchRows ? `<div class="timeline">${punchRows}</div>` : '<div class="empty-state">Seus registros aparecerão aqui após a primeira marcação.</div>'}
+        </section>
+        <section class="card"><div class="card-heading"><div><h2>Minha semana</h2><p>Resumo de horas trabalhadas</p></div></div><div class="summary-list"><div class="summary-line"><span>Horas realizadas</span><strong>32h 15m</strong></div><div class="summary-line"><span>Meta semanal</span><strong>40h 00m</strong></div><div class="progress"><span style="width:81%"></span></div><div class="summary-line"><span>Saldo da semana</span><strong style="color:var(--green)">+01h 15m</strong></div></div></section>
+      </div>`;
+    }
+    function teamView() {
+      return `${heading('Colaboradores', 'Gerencie pessoas, departamentos e registros de jornada.', `<button class="button primary" data-action="add-person">${icons.plus}<span>Adicionar colaborador</span></button>`)}
+        <section class="card table-card"><div class="table-heading"><div><h2>Equipe</h2><p>28 colaboradores cadastrados</p></div><div class="view-actions"><input class="search" id="peopleSearch" type="search" placeholder="Buscar colaborador..." aria-label="Buscar colaborador">${icons.search}</div></div>${attendanceTable(people)}</section>`;
+    }
+    function schedulesView() {
+      const shifts = [
+        ['Comercial', 'Segunda a sexta', '09:00 — 18:00', '01h', '18 colaboradores'],
+        ['Flexível', 'Segunda a sexta', '08:00 — 17:00', '01h', '6 colaboradores'],
+        ['Atendimento', 'Segunda a sábado', '10:00 — 19:00', '01h', '4 colaboradores']
+      ];
+      return `${heading('Jornadas', 'Organize horários e acompanhe as escalas da sua equipe.', `<button class="button primary" data-action="new-schedule">${icons.plus}<span>Nova jornada</span></button>`)}
+        <div class="grid metrics">${metric('Jornadas ativas', '03', 'Configuradas para sua equipe', 'clock')}${metric('Pessoas alocadas', '28', 'Em todas as jornadas', 'users', 'green')}${metric('Horas semanais', '40h', 'Carga horária padrão', 'chart')}${metric('Exceções', '02', 'Precisam de atenção', 'clock', 'orange')}</div>
+        <section class="card table-card"><div class="table-heading"><div><h2>Jornadas cadastradas</h2><p>Horários e escalas de trabalho</p></div></div><div class="table-wrap"><table><thead><tr><th>NOME DA JORNADA</th><th>DIAS</th><th>HORÁRIO</th><th>INTERVALO</th><th>COLABORADORES</th><th>STATUS</th></tr></thead><tbody>${shifts.map(item => `<tr><td><strong>${item[0]}</strong></td><td>${item[1]}</td><td>${item[2]}</td><td>${item[3]}</td><td>${item[4]}</td><td><span class="pill green">Ativa</span></td></tr>`).join('')}</tbody></table></div></section>`;
+    }
+    function reportsView() {
+      return `${heading('Relatórios', 'Dados claros para acompanhar a jornada e tomar decisões.', `<button class="button" data-action="export">${icons.download}<span>Exportar dados</span></button>`)}
+        <div class="grid metrics">${metric('Total de horas', '1.248h', 'Período: esta semana', 'clock')}${metric('Pontualidade', '94,2%', '<span class="positive">+2,1%</span> em relação ao mês anterior', 'check', 'green')}${metric('Horas extras', '32h 18m', 'Distribuídas entre 8 pessoas', 'chart', 'orange')}${metric('Marcações pendentes', '07', 'Precisam de revisão', 'users', 'red')}</div>
+        <div class="grid content-grid">${chartCard()}<section class="card"><div class="card-heading"><div><h2>Resumo do período</h2><p>Últimos 7 dias</p></div></div><div class="summary-list"><div class="summary-line"><span>Horas previstas</span><strong>1.120h</strong></div><div class="summary-line"><span>Horas realizadas</span><strong>1.248h</strong></div><div class="summary-line"><span>Saldo geral</span><strong style="color:var(--green)">+128h</strong></div><div class="summary-line"><span>Faltas registradas</span><strong>03</strong></div></div></section></div>
+        <div class="info-box"><strong>Relatórios detalhados em breve</strong>Esta visão inicial apresenta dados de demonstração. Os relatórios oficiais serão calculados a partir dos registros validados da equipe.</div>`;
+    }
+    function whatsappView() {
+      return `${heading('Ponto via WhatsApp', 'Facilite a marcação de ponto pelo canal que sua equipe já usa.', '')}
+        <section class="card whatsapp-card"><div>
+          <div class="whatsapp-brand"><span class="whatsapp-logo">${icons.phone}</span><div><h2>Integração Uazapi</h2><p>Conexão com a API de mensagens do WhatsApp</p></div></div>
+          <ul class="step-list"><li><span class="step-number">1</span><span><strong>Conectar uma instância</strong><br>Configure a instância Uazapi em um serviço backend seguro.</span></li><li><span class="step-number">2</span><span><strong>Validar o colaborador</strong><br>Associe o número de WhatsApp a uma conta ativa da equipe.</span></li><li><span class="step-number">3</span><span><strong>Receber eventos</strong><br>Configure um webhook para processar comandos e confirmar marcações.</span></li></ul>
+          <div class="info-box integration-note"><strong>Proteção de credenciais</strong>Tokens da Uazapi devem ficar protegidos no servidor e nunca ser armazenados no navegador. A conexão ainda não está ativa nesta versão.</div>
+        </div><div><span class="pill integration-status">Não conectado</span></div></section>
+        <section class="card" style="margin-top:18px"><div class="card-heading"><div><h2>Como será a experiência</h2><p>Fluxo planejado para o colaborador</p></div></div><div class="summary-list"><div class="summary-line"><span>Registrar entrada</span><strong>Enviar “ENTRADA” no WhatsApp</strong></div><div class="summary-line"><span>Iniciar intervalo</span><strong>Enviar “INTERVALO”</strong></div><div class="summary-line"><span>Retornar / encerrar</span><strong>Enviar “RETORNO” ou “SAÍDA”</strong></div></div></section>`;
+    }
+    function renderNav() {
+      const navItems = isEmployee ? [{ id: 'overview', label: 'Meu ponto', icon: 'clock' }] : adminNav;
+      document.getElementById('navLabel').textContent = isEmployee ? 'Meu espaço' : 'Menu principal';
+      document.getElementById('navList').innerHTML = navItems.map(item => `<button class="nav-link ${currentView === item.id ? 'active' : ''}" data-view="${item.id}">${icons[item.icon]}<span>${item.label}</span>${item.badge && !isEmployee ? `<span class="nav-badge">${item.badge}</span>` : ''}</button>`).join('');
+    }
+    function render() {
+      if (isEmployee) currentView = 'overview';
+      renderNav();
+      const views = { overview: overviewView, team: teamView, schedules: schedulesView, reports: reportsView, whatsapp: whatsappView };
+      document.getElementById('main').innerHTML = (views[currentView] || overviewView)();
+      const labels = { overview: isEmployee ? 'Meu ponto' : 'Visão geral', team: 'Colaboradores', schedules: 'Jornadas', reports: 'Relatórios', whatsapp: 'Ponto via WhatsApp' };
+      document.getElementById('crumb').textContent = labels[currentView];
+      document.getElementById('profileName').textContent = isEmployee ? 'Marina Costa' : 'Marina Costa';
+      document.getElementById('profileRole').textContent = isEmployee ? 'Colaboradora' : 'Administradora';
+      document.getElementById('profileAvatar').textContent = 'MC';
+      document.getElementById('profileAvatar').classList.toggle('green', isEmployee);
+      document.getElementById('switchMode').textContent = isEmployee ? 'Admin' : 'Funcionário';
+      document.getElementById('switchMode').setAttribute('aria-label', isEmployee ? 'Alternar para área administrativa' : 'Alternar para área do colaborador');
+      const liveClock = document.getElementById('clockLive');
+      if (liveClock) liveClock.textContent = timeText().slice(0, 5);
+    }
+
+    document.addEventListener('click', event => {
+      const viewButton = event.target.closest('[data-view]');
+      if (viewButton) {
+        currentView = viewButton.dataset.view;
+        render();
+        document.getElementById('sidebar').classList.remove('open');
+        document.getElementById('mobileOverlay').classList.remove('show');
+        return;
+      }
+      const actionButton = event.target.closest('[data-action]');
+      if (actionButton) {
+        const action = actionButton.dataset.action;
+        if (action === 'export') toast('Relatório de demonstração pronto para exportação quando conectado aos dados.');
+        else if (action === 'add-person') toast('O cadastro de colaboradores será habilitado com a conexão ao sistema.');
+        else if (action === 'new-schedule') toast('A criação de jornadas estará disponível na próxima etapa.');
+        return;
+      }
+      const punchButton = event.target.closest('[data-punch]');
+      if (punchButton) {
+        const type = punchButton.dataset.punch;
+        punches.push({ type, time: new Date().toISOString() });
+        localStorage.setItem('horas-punches', JSON.stringify(punches));
+        const messages = { start: 'Entrada registrada neste protótipo.', break: 'Intervalo iniciado.', return: 'Retorno do intervalo registrado.', finish: 'Jornada encerrada.' };
+        toast(messages[type]);
+        render();
+      }
+    });
+    document.getElementById('themeToggle').addEventListener('click', () => setTheme(theme === 'light' ? 'dark' : 'light'));
+    document.getElementById('switchMode').addEventListener('click', () => {
+      isEmployee = !isEmployee;
+      currentView = 'overview';
+      render();
+    });
+    document.getElementById('menuToggle').addEventListener('click', () => {
+      document.getElementById('sidebar').classList.add('open');
+      document.getElementById('mobileOverlay').classList.add('show');
+    });
+    document.getElementById('mobileOverlay').addEventListener('click', () => {
+      document.getElementById('sidebar').classList.remove('open');
+      document.getElementById('mobileOverlay').classList.remove('show');
+    });
+    document.getElementById('main').addEventListener('input', event => {
+      if (event.target.id !== 'peopleSearch') return;
+      const query = event.target.value.trim().toLocaleLowerCase('pt-BR');
+      const filtered = people.filter(person => `${person.name} ${person.role}`.toLocaleLowerCase('pt-BR').includes(query));
+      const table = document.querySelector('.table-card');
+      if (table) table.innerHTML = `<div class="table-heading"><div><h2>Equipe</h2><p>28 colaboradores cadastrados</p></div><div class="view-actions"><input class="search" id="peopleSearch" type="search" placeholder="Buscar colaborador..." aria-label="Buscar colaborador" value="${escapeHTML(event.target.value)}"></div></div>${attendanceTable(filtered)}`;
+      document.getElementById('peopleSearch')?.focus();
+    });
+    document.getElementById('todayDate').textContent = dateText();
+    setTheme(theme);
+    render();
+    setInterval(() => {
+      document.getElementById('todayDate').textContent = dateText();
+      const liveClock = document.getElementById('clockLive');
+      if (liveClock) liveClock.textContent = timeText().slice(0, 5);
+    }, 1000);
+  </script>
+</body>
+</html>
