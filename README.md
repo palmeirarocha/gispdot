@@ -7,15 +7,17 @@ Aplicação web para gestão de jornadas, colaboradores e marcações de ponto. 
 1. Instale Node.js 20.19+ ou 22.12+.
 2. Crie um projeto Supabase e copie `.env.example` para `.env`.
 3. Configure `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` com a URL do projeto e a chave publicável (anon).
-4. Aplique a migração e inicie a aplicação:
+4. Entre no CLI, vincule o projeto hospedado e aplique as migrações nele:
 
 ```sh
 npm ci
 npx supabase login
 npx supabase link --project-ref SEU_PROJECT_REF
-npx supabase db push
+npx supabase db push --remote
 npm run dev
 ```
+
+Use `--remote` para aplicar as migrações ao projeto Supabase vinculado. Sem essa opção, `db push` tenta conectar ao banco local em `127.0.0.1:54322` e pode exigir o Docker/Supabase local. Se o CLI solicitar, informe a senha do banco do projeto (não a senha da conta nem o access token).
 
 Abra o endereço local mostrado pelo Vite. Nunca use uma chave `service_role` ou `sb_secret_*` em variáveis `VITE_*` ou no navegador.
 
@@ -32,6 +34,8 @@ npx supabase secrets set GISP_DOT_APP_URL=https://SEU_DOMINIO
 ```
 
 A função verifica o JWT e a função administrativa na empresa antes de usar a chave privilegiada, que permanece apenas no ambiente Supabase.
+
+O diretório `supabase/` e o arquivo `supabase/config.toml` devem estar presentes no repositório. O CLI guarda o vínculo local do projeto em arquivos temporários ignorados pelo Git; não adicione esses arquivos nem credenciais ao commit.
 
 ## Cloudflare Pages
 
