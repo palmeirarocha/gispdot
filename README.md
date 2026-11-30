@@ -21,7 +21,7 @@ Use `--remote` para aplicar as migrações ao projeto Supabase vinculado. Sem es
 
 Abra o endereço local mostrado pelo Vite. Nunca use uma chave `service_role` ou `sb_secret_*` em variáveis `VITE_*` ou no navegador.
 
-As telas têm rotas próprias: `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/dashboard`, `/employees`, `/schedules`, `/reports`, `/timesheet`, `/whatsapp`, `/profile` e `/platform`; a ficha de um colaborador usa `/employees/<id>`. A primeira tela após autenticação é `/dashboard`; a administração global fica em `/platform` (e também é mostrada no dashboard de superadmins sem vínculo com empresa). Essas rotas suportam acesso direto e atualização do navegador.
+As telas têm rotas próprias: `/login`, `/cadastro` (alias `/signup`), `/forgot-password`, `/reset-password`, `/dashboard`, `/employees`, `/schedules`, `/reports`, `/timesheet`, `/whatsapp`, `/profile` e `/platform`; a ficha de um colaborador usa `/employees/<id>`. A primeira tela após autenticação é `/dashboard`; para superadmins ela abre a administração global (também acessível por `/platform`). O superadmin com vínculo em uma empresa pode retornar à área da empresa por **Voltar para empresa** (`/company-dashboard`). Essas rotas suportam acesso direto e atualização do navegador.
 
 ## Configuração do Supabase
 
@@ -95,7 +95,7 @@ npx supabase functions deploy uazapi-webhook
 
 Antes de salvar o token pela tela **Administração global**, gere uma chave de criptografia e cadastre-a em **Supabase → Edge Functions → Secrets** como `UAZAPI_CONFIG_ENCRYPTION_KEY` (chave Base64 de 32 bytes). Por exemplo, gere o valor localmente com `openssl rand -base64 32`; não o adicione ao Git, às variáveis `VITE_*` ou ao Cloudflare Pages. Configure também `GISP_DOT_APP_URL` e, se necessário, `GISP_DOT_ALLOWED_ORIGINS` para permitir a origem do site. A interface aceita a URL HTTPS e o token global administrativo (`admintoken`); o token é gravado criptografado com AES-GCM, nunca devolvido ao navegador. Se trocar a chave de criptografia, informe novamente o token na configuração e use **Criar/configurar instância** para recriptografar o token da instância antes de descartar a chave anterior.
 
-Depois de salvar URL/token, crie a instância global na mesma tela, leia o QR code com **Aparelhos conectados** no WhatsApp e atualize o status até confirmar a conexão. A criação também configura o webhook da instância para receber mensagens; o endpoint público valida o token da instância e ignora mensagens enviadas pelo próprio bot e mensagens de grupo. A chave de criptografia protege tanto o token administrativo como o token da instância.
+Depois de salvar URL/token, a tela global exibe a seção **Instância global de WhatsApp** e habilita **Criar instância e webhook**. Use-a para criar a instância global, leia o QR code com **Aparelhos conectados** no WhatsApp e atualize o status até confirmar a conexão. A criação também configura o webhook da instância para receber mensagens; o endpoint público valida o token da instância e ignora mensagens enviadas pelo próprio bot e mensagens de grupo. A chave de criptografia protege tanto o token administrativo como o token da instância.
 
 Cada colaborador deve abrir **Ponto via WhatsApp** já autenticado no GISP Dot, gerar um código e enviar `VINCULAR <código>` do número que deseja associar ao número do WhatsApp conectado ao GISP Dot. O código vence em 10 minutos e só pode ser usado uma vez. O colaborador pode desvincular o número pelo próprio painel; um mesmo número não pode ficar associado a dois acessos.
 

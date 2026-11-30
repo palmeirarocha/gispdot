@@ -195,7 +195,7 @@ const viewPaths: Record<View, string> = {
 function routeFromPath(pathname: string): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/login") return { kind: "auth", view: "login" };
-  if (path === "/signup") return { kind: "auth", view: "signup" };
+  if (path === "/signup" || path === "/cadastro") return { kind: "auth", view: "signup" };
   if (path === "/forgot-password") return { kind: "auth", view: "forgot" };
   if (path === "/reset-password") return { kind: "auth", view: "reset-password" };
   if (path === "/onboarding") return { kind: "onboarding" };
@@ -203,6 +203,7 @@ function routeFromPath(pathname: string): Route {
   if (profileMatch) return { kind: "view", view: "profile", profileMemberId: profileMatch[1] };
   const routes: Record<string, View> = {
     "/dashboard": "overview",
+    "/company-dashboard": "overview",
     "/employees": "team",
     "/team": "team",
     "/schedules": "schedules",
@@ -256,6 +257,11 @@ function loginRedirectPath(): string {
   if (!candidate || !candidate.startsWith("/") || candidate.startsWith("//")) return "/dashboard";
   const route = routeFromPath(new URL(candidate, window.location.origin).pathname);
   return route.kind === "view" || route.kind === "onboarding" ? candidate : "/dashboard";
+}
+
+function isPlatformDashboard(): boolean {
+  return state.isPlatformSuperadmin
+    && (state.view === "platform" || !state.selectedMembership || window.location.pathname === "/dashboard");
 }
 
 function protectAutofill(): void {
@@ -481,8 +487,8 @@ function renderAuth(): void {
     <div class="auth-foot">${forgot
       ? `<button type="button" data-auth-view="login">Voltar para o login</button>`
       : signup
-        ? `Já tem uma conta? <button type="button" data-auth-view="login">Entrar</button>`
-        : `<button type="button" data-auth-view="signup">Criar conta</button> · <button type="button" data-auth-view="forgot">Esqueci minha senha</button>`}</div>
+        ? `Já tem uma conta? <a href="/login">Entrar</a>`
+        : `<a href="/cadastro">Criar conta</a> · <button type="button" data-auth-view="forgot">Esqueci minha senha</button>`}</div>
   </section></main>`;
   protectAutofill();
 }
@@ -1485,7 +1491,7 @@ function renderWorkspace(): void {
     root.innerHTML = loadingView();
     return;
   }
-  if (state.isPlatformSuperadmin && (state.view === "platform" || !state.selectedMembership)) {
+  if (isPlatformDashboard()) {
     root.innerHTML = state.platformLoading
       ? loadingView("Carregando administração global...")
       : `<main class="platform-screen">${platformWorkspace()}</main>`;
@@ -1773,7 +1779,7 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
     setBrowserRoute("/profile", true);
   }
   await loadWorkspace(selected);
-  if (state.isPlatformSuperadmin && state.view === "platform") await loadPlatformWorkspace();
+  if (isPlatformDashboard()) await loadPlatformWorkspace();
 }
 
 async function refreshWorkspace(): Promise<void> {
@@ -2205,7 +2211,7 @@ function showToast(message: string): void {
 function loadCurrentViewData(): void {
   if (state.view === "timesheet") void loadTimesheet();
   if (state.view === "whatsapp") void loadWhatsappLinkStatus();
-  if (state.view === "platform") void loadPlatformWorkspace();
+  if (isPlatformDashboard()) void loadPlatformWorkspace();
 }
 
 function handleBrowserNavigation(): void {
@@ -2315,13 +2321,13 @@ root.addEventListener("click", (event) => {
     renderWorkspace();
     if (state.view === "timesheet") void loadTimesheet();
     if (state.view === "whatsapp") void loadWhatsappLinkStatus();
-    if (state.view === "platform") void loadPlatformWorkspace();
+    if (isPlatformDashboard()) void loadPlatformWorkspace();
     return;
   }
   const authButton = target.closest<HTMLElement>("[data-auth-view]");
   if (authButton) {
     state.authView = authButton.dataset.authView as AppState["authView"];
-    setBrowserRoute(`/${state.authView === "forgot" ? "forgot-password" : state.authView}`, false);
+    setBrowserRoute(`/${state.authView === "forgot" ? "forgot-password" : state.authView === "signup" ? "cadastro" : "login"}`, false);
     clearFeedback();
     renderAuth();
     return;
@@ -2363,7 +2369,8 @@ root.addEventListener("click", (event) => {
   } else if (action === "revoke-whatsapp-link") {
     void revokeWhatsappLink();
   } else if (action === "back-to-company" && state.selectedMembership) {
-    navigateToView("overview");
+    state.view = "overview";
+    setBrowserRoute("/company-dashboard");
     clearFeedback();
     renderWorkspace();
   } else if (action === "print-timesheet") {

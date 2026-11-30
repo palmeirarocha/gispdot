@@ -249,7 +249,7 @@ tr:last-child td { border-bottom: 0; }
 .auth-card .subtitle { margin-bottom: 23px; }
 .auth-card .form-stack { gap: 14px; }
 .auth-foot { margin-top: 18px; color: var(--muted); font-size: 11px; text-align: center; }
-.auth-foot button { padding: 0; border: 0; background: none; color: var(--primary); cursor: pointer; font-weight: 700; }
+.auth-foot button, .auth-foot a { padding: 0; border: 0; background: none; color: var(--primary); cursor: pointer; font-weight: 700; text-decoration: none; }
 .toast { position: fixed; right: 24px; bottom: 24px; z-index: 50; max-width: min(360px, calc(100vw - 32px)); padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); font-size: 12px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: .2s ease; }
 .toast.show { opacity: 1; transform: translateY(0); }
 .loading-screen { display: grid; min-height: 100vh; place-items: center; color: var(--muted); font-size: 13px; }
