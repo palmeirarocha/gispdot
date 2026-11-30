@@ -25,7 +25,12 @@ Abra o endereço local mostrado pelo Vite. Nunca use uma chave `service_role` ou
 
 - Habilite autenticação por e-mail e defina os URLs de redirecionamento para o endereço local e o domínio publicado.
 - A primeira conta cria a empresa e recebe o perfil de administradora.
-- Configure SMTP próprio para convites e recuperação de senha em produção; o serviço de e-mail padrão do Supabase tem limites para desenvolvimento.
+- Para colocar os e-mails em português, abra **Authentication → Email Templates** no Dashboard e atualize:
+  - **Invite user**: assunto `Convite para o GISP Dot`; conteúdo de `supabase/templates/invite.html`.
+  - **Confirm signup**: assunto `Confirme seu e-mail — GISP Dot`; conteúdo de `supabase/templates/confirmation.html`.
+  - **Reset password**: assunto `Redefina sua senha — GISP Dot`; conteúdo de `supabase/templates/recovery.html`.
+  - Copie o HTML completo de cada arquivo para o campo de conteúdo do respectivo template e salve. Os links usam `{{ .ConfirmationURL }}` do Supabase; mantenha esse placeholder.
+- Configure SMTP próprio em **Project Settings → Authentication → SMTP Settings** para enviar convites de forma confiável. O servidor de e-mail padrão do Supabase tem limite muito baixo (2 e-mails por hora) e é voltado a testes.
 - Publique a Edge Function que envia convites:
 
 ```sh
@@ -34,6 +39,19 @@ npx supabase secrets set GISP_DOT_APP_URL=https://SEU_DOMINIO
 ```
 
 A função verifica o JWT e a função administrativa na empresa antes de usar a chave privilegiada, que permanece apenas no ambiente Supabase.
+Se o site também for acessado por outro domínio (por exemplo, o `pages.dev` e um domínio próprio), adicione os demais domínios HTTPS em `GISP_DOT_ALLOWED_ORIGINS`, separados por vírgula.
+
+Se o convite falhar, a interface agora mostra o motivo informado pela função. Confira **Edge Functions → Logs** no Supabase e confirme:
+
+- A função `invite-member` está implantada no mesmo projeto das variáveis `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`.
+- O secret `GISP_DOT_APP_URL` aponta para a URL principal exata do site publicado, por exemplo `https://gispdot.pages.dev`.
+- O URL do site está na lista **Authentication → URL Configuration → Redirect URLs**.
+- SMTP está verificado e envia para o endereço de destino. Sem SMTP próprio, o limite do provedor padrão pode bloquear o convite.
+- A conta que envia o convite tem perfil de administradora ativa da empresa.
+
+Um e-mail de colaborador que já tenha conta confirmada no Supabase é associado diretamente à empresa, sem enviar um segundo convite; a pessoa entra com a conta que já possui. Se já houver vínculo ou convite pendente para o e-mail, a interface informa isso.
+
+A migração `20261130180000_restrict_member_updates.sql` restringe alterações feitas pelo navegador ao campo de jornada do colaborador; mudanças de perfil/permissão não podem ser feitas pela API pública.
 
 O diretório `supabase/` e o arquivo `supabase/config.toml` devem estar presentes no repositório. O CLI guarda o vínculo local do projeto em arquivos temporários ignorados pelo Git; não adicione esses arquivos nem credenciais ao commit.
 

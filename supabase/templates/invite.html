@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Convite para o GISP Dot</title>
+  </head>
+  <body style="margin:0;padding:32px 16px;background:#f6f7fb;color:#20243a;font-family:Arial,sans-serif">
+    <main style="max-width:520px;margin:0 auto;padding:32px;border:1px solid #eceef4;border-radius:16px;background:#fff">
+      <p style="margin:0 0 24px;color:#635bdb;font-size:20px;font-weight:700">GISP Dot</p>
+      <h1 style="font-size:22px">Você foi convidado</h1>
+      <p>Olá,</p>
+      <p>Você recebeu um convite para acessar a equipe no GISP Dot. Aceite o convite para entrar e configurar sua senha.</p>
+      <p style="margin:28px 0">
+        <a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:13px 20px;border-radius:9px;background:#635bdb;color:#fff;text-decoration:none;font-weight:700">Aceitar convite</a>
+      </p>
+      <p style="font-size:13px;color:#666">Se o botão não funcionar, copie este endereço para o navegador:</p>
+      <p style="overflow-wrap:anywhere;font-size:12px;color:#635bdb">{{ .ConfirmationURL }}</p>
+      <p style="margin-top:28px;font-size:12px;color:#85899c">Se você não esperava este convite, pode ignorar esta mensagem.</p>
+    </main>
+  </body>
+</html>

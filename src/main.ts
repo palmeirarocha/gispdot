@@ -1,4 +1,5 @@
 import type { Session, User } from "@supabase/supabase-js";
+import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured } from "./supabase";
 import "./style.css";
 
@@ -798,7 +799,7 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
     }
     if (formType === "invite-member") {
       if (!state.company) throw new Error("Empresa não selecionada.");
-      const { error } = await supabase.functions.invoke("invite-member", {
+      const { data, error } = await supabase.functions.invoke("invite-member", {
         body: {
           company_id: state.company.id,
           email: String(values.get("email")).trim().toLowerCase(),
@@ -806,9 +807,21 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
           schedule_id: String(values.get("schedule_id")) || null,
         },
       });
+      if (error instanceof FunctionsHttpError) {
+        const details = await error.context.json().catch(() => null) as { message?: string } | null;
+        throw new Error(details?.message || "O servidor recusou o convite. Confira as configurações do Supabase.");
+      }
+      if (error instanceof FunctionsRelayError) {
+        throw new Error(`O Supabase não conseguiu iniciar a função de convites (${error.message}). Publique a Edge Function invite-member.`);
+      }
+      if (error instanceof FunctionsFetchError) {
+        throw new Error("Não foi possível conectar à função de convites. Verifique a rede e a configuração CORS.");
+      }
       if (error) throw error;
       await refreshWorkspace();
-      feedback("Convite enviado por e-mail.");
+      feedback(data?.added
+        ? "Colaborador adicionado. Ele já pode entrar com a conta existente."
+        : "Convite enviado por e-mail.");
       return;
     }
     if (formType === "create-schedule") {
