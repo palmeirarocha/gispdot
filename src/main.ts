@@ -4,9 +4,26 @@ import { supabase, supabaseConfigured } from "./supabase";
 import "./style.css";
 
 type Role = "admin" | "employee";
-type View = "overview" | "team" | "schedules" | "reports" | "whatsapp" | "profile";
+type View = "overview" | "team" | "schedules" | "reports" | "whatsapp" | "profile" | "timesheet" | "platform";
 type PunchType = "entry" | "break_start" | "break_end" | "exit";
-type Company = { id: string; name: string; timezone: string };
+type Company = {
+  id: string;
+  name: string;
+  timezone: string;
+  status: "active" | "suspended";
+  suspended_at: string | null;
+  suspension_reason: string | null;
+};
+type PlatformCompany = {
+  company_id: string;
+  company_name: string;
+  created_at: string;
+  status: "active" | "suspended";
+  suspended_at: string | null;
+  suspension_reason: string | null;
+  member_count: number;
+};
+type PlatformConfig = { base_url: string; token_configured: boolean };
 type Membership = {
   id: string;
   company_id: string;
@@ -68,6 +85,15 @@ type AppState = {
   employeeCompensation: EmployeeCompensation[];
   schedules: Schedule[];
   events: PunchEvent[];
+  isPlatformSuperadmin: boolean;
+  platformCompanies: PlatformCompany[];
+  platformConfig: PlatformConfig;
+  platformLoading: boolean;
+  timesheetMonth: string;
+  timesheetMemberId: string;
+  timesheetEvents: PunchEvent[];
+  timesheetLoading: boolean;
+  timesheetError: string;
   loading: boolean;
   feedback: string;
   feedbackType: "error" | "success" | "";
@@ -91,6 +117,15 @@ const state: AppState = {
   employeeCompensation: [],
   schedules: [],
   events: [],
+  isPlatformSuperadmin: false,
+  platformCompanies: [],
+  platformConfig: { base_url: "", token_configured: false },
+  platformLoading: false,
+  timesheetMonth: "",
+  timesheetMemberId: "",
+  timesheetEvents: [],
+  timesheetLoading: false,
+  timesheetError: "",
   loading: true,
   feedback: "",
   feedbackType: "",
@@ -117,6 +152,7 @@ const icon = {
   logout: '<svg viewBox="0 0 24 24" fill="none"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.3" stroke="currentColor" stroke-width="1.7"/><path d="m15.5 15.5 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
   profile: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20a7 7 0 0 1 14 0M18 5.5h2.5m-1.25-1.25v2.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3 19 6v5.5c0 4.5-2.8 7.7-7 9.5-4.2-1.8-7-5-7-9.5V6l7-3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
 const navItems: { id: View; label: string; symbol: keyof typeof icon }[] = [
@@ -124,6 +160,7 @@ const navItems: { id: View; label: string; symbol: keyof typeof icon }[] = [
   { id: "team", label: "Colaboradores", symbol: "users" },
   { id: "schedules", label: "Jornadas", symbol: "clock" },
   { id: "reports", label: "Relatórios", symbol: "chart" },
+  { id: "timesheet", label: "Espelho de ponto", symbol: "clock" },
   { id: "whatsapp", label: "Ponto via WhatsApp", symbol: "phone" },
   { id: "profile", label: "Meu perfil", symbol: "profile" },
 ];
@@ -191,6 +228,20 @@ function dayRange(timezone: string): [string, string] {
   ];
 }
 
+function monthRange(monthKey: string, timezone: string): [string, string] | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  const firstDay = `${match[1]}-${match[2]}-01`;
+  const nextMonth = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
+  return [
+    startOfLocalDay(firstDay, timezone).toISOString(),
+    startOfLocalDay(nextMonth, timezone).toISOString(),
+  ];
+}
+
 function dateLabel(timezone = "America/Sao_Paulo"): string {
   return new Intl.DateTimeFormat("pt-BR", {
     weekday: "long", day: "numeric", month: "long", timeZone: timezone,
@@ -224,6 +275,10 @@ function displayError(error: { code?: string; message?: string } | null, fallbac
     invalid_punch_transition: "Essa marcação não corresponde à próxima etapa da jornada.",
     workday_already_closed: "A jornada de hoje já foi encerrada.",
     active_membership_required: "Seu acesso à empresa não está ativo.",
+    platform_superadmin_required: "Esta ação é exclusiva do superadministrador global.",
+    company_suspension_reason_required: "Informe um motivo de suspensão com pelo menos 5 caracteres.",
+    company_not_found: "A empresa não foi encontrada.",
+    company_suspended: "A empresa está suspensa; o registro de ponto está bloqueado.",
   };
   if (error.message && known[error.message]) return known[error.message];
   if (error.code === "23505") return "Este e-mail já está cadastrado nesta empresa.";
@@ -304,7 +359,7 @@ function renderOnboarding(): void {
   </section></main>`;
 }
 
-function navButton(item: typeof navItems[number]): string {
+function navButton(item: { id: View; label: string; symbol: keyof typeof icon }): string {
   return `<button class="nav-link ${state.view === item.id ? "active" : ""}" type="button" data-view="${item.id}">${icon[item.symbol]}<span>${item.label}</span></button>`;
 }
 
@@ -312,6 +367,9 @@ function renderShell(content: string): void {
   const membership = state.selectedMembership;
   const isAdmin = membership?.role === "admin";
   const title = navItems.find((item) => item.id === state.view)?.label ?? "Visão geral";
+  const companyNavItems = isAdmin
+    ? navItems
+    : navItems.filter((item) => ["overview", "timesheet", "profile"].includes(item.id));
   const companyOptions = state.memberships.length > 1
     ? `<select class="select company-select" aria-label="Selecionar empresa" data-action="switch-company">${state.memberships.map((item) => {
       const company = (item as Membership & { company?: Company }).company;
@@ -323,7 +381,8 @@ function renderShell(content: string): void {
       ${brand()}
       <p class="nav-label">${isAdmin ? "Menu principal" : "Meu espaço"}</p>
       <nav class="nav-list" aria-label="Navegação principal">
-        ${isAdmin ? navItems.map(navButton).join("") : [navItems[0], navItems.at(-1)!].map(navButton).join("")}
+        ${companyNavItems.map(navButton).join("")}
+        ${state.isPlatformSuperadmin ? navButton({ id: "platform", label: "Administração global", symbol: "shield" }) : ""}
       </nav>
       <div class="sidebar-spacer"></div>
       <div class="sidebar-bottom"><div class="sidebar-divider"></div>
@@ -758,9 +817,281 @@ function reportsView(): string {
 
 function whatsappView(): string {
   return `${heading("Ponto via WhatsApp", "Integração planejada para uma próxima etapa do produto.")}
-    <section class="card"><div class="card-heading"><div><h2>Conexão Uazapi</h2><p>O registro via WhatsApp usará o mesmo fluxo de validação do ponto web.</p></div>${pill("Não conectado", "orange")}</div>
-      <div class="alert">Antes de ativar, será necessário configurar no servidor as credenciais da instância, o webhook e a associação segura dos números aos colaboradores. Nenhum token deve ser colocado no navegador.</div>
+    <section class="card"><div class="card-heading"><div><h2>Conexão Uazapi</h2><p>O registro via WhatsApp usará o mesmo fluxo de validação do ponto web.</p></div>${pill("Fluxo não ativado", "orange")}</div>
+      <div class="alert">A URL e o token global são gerenciados no painel do superadmin. Ainda é necessário configurar a instância, o webhook e a associação segura dos números aos colaboradores. Nenhum token é enviado ao navegador.</div>
     </section>`;
+}
+
+type TimesheetDay = {
+  dateKey: string;
+  events: PunchEvent[];
+  workedMinutes: number;
+  status: string;
+};
+
+function timesheetMember(): Membership | undefined {
+  if (state.selectedMembership?.role !== "admin") return state.selectedMembership ?? undefined;
+  return state.members.find((member) => member.id === state.timesheetMemberId);
+}
+
+function timesheetDays(): TimesheetDay[] {
+  const member = timesheetMember();
+  const timezone = state.company?.timezone;
+  const monthMatch = /^(\d{4})-(\d{2})$/.exec(state.timesheetMonth);
+  if (!member || !timezone || !monthMatch) return [];
+  const year = Number(monthMatch[1]);
+  const month = Number(monthMatch[2]);
+  const dayCount = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const currentDate = localDateKey(new Date(), timezone);
+  const eventsByDate = new Map<string, PunchEvent[]>();
+  for (const event of state.timesheetEvents) {
+    const dateKey = localDateKey(new Date(event.happened_at), timezone);
+    const dayEvents = eventsByDate.get(dateKey) ?? [];
+    dayEvents.push(event);
+    eventsByDate.set(dateKey, dayEvents);
+  }
+
+  return Array.from({ length: dayCount }, (_, index) => {
+    const dateKey = `${state.timesheetMonth}-${String(index + 1).padStart(2, "0")}`;
+    const events = eventsByDate.get(dateKey) ?? [];
+    let started: number | null = null;
+    let minutes = 0;
+    for (const event of events) {
+      const timestamp = new Date(event.happened_at).getTime();
+      if (event.event_type === "entry" || event.event_type === "break_end") started = timestamp;
+      if ((event.event_type === "break_start" || event.event_type === "exit") && started !== null) {
+        minutes += Math.max(0, timestamp - started) / 60_000;
+        started = null;
+      }
+    }
+    if (started !== null && events.at(-1)?.event_type !== "break_start" && dateKey === currentDate) {
+      minutes += Math.max(0, Date.now() - started) / 60_000;
+    }
+    const lastEvent = events.at(-1)?.event_type;
+    const status = !events.length ? "Sem marcações"
+      : lastEvent === "exit" ? "Encerrado"
+        : dateKey !== currentDate ? "Incompleto"
+          : lastEvent === "break_start" ? "Em intervalo" : "Em andamento";
+    return { dateKey, events, workedMinutes: Math.floor(minutes), status };
+  });
+}
+
+function dateLabelForKey(dateKey: string, timezone: string): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    weekday: "short", day: "2-digit", month: "2-digit", timeZone: timezone,
+  }).format(new Date(`${dateKey}T12:00:00Z`));
+}
+
+function timesheetEventLabel(event: PunchEvent): string {
+  const label: Record<PunchType, string> = {
+    entry: "Entrada",
+    break_start: "Início intervalo",
+    break_end: "Retorno",
+    exit: "Saída",
+  };
+  const source = event.source === "whatsapp" ? "WhatsApp" : event.source === "admin" ? "Admin" : "Web";
+  return `${label[event.event_type]} ${timeLabel(event.happened_at, state.company!.timezone)} (${source})`;
+}
+
+function timesheetView(): string {
+  const isAdmin = state.selectedMembership?.role === "admin";
+  if (!state.timesheetMonth && state.company) {
+    state.timesheetMonth = localDateKey(new Date(), state.company.timezone).slice(0, 7);
+  }
+  const member = timesheetMember();
+  const days = timesheetDays();
+  const events = days.reduce((total, day) => total + day.events.length, 0);
+  const minutes = days.reduce((total, day) => total + day.workedMinutes, 0);
+  const employeeOptions = state.members.filter((item) => item.role === "employee").map((item) =>
+    `<option value="${escapeHtml(item.id)}" ${item.id === state.timesheetMemberId ? "selected" : ""}>${escapeHtml(item.full_name)}</option>`,
+  ).join("");
+  const filter = `<section class="card timesheet-filters">
+    <div class="field"><label for="timesheet-month">Mês de referência</label><input class="input" id="timesheet-month" type="month" value="${escapeHtml(state.timesheetMonth)}" data-action="timesheet-month"></div>
+    ${isAdmin ? `<div class="field"><label for="timesheet-member">Colaborador</label><select class="select" id="timesheet-member" data-action="timesheet-member"><option value="">Selecione um colaborador</option>${employeeOptions}</select></div>` : `<div class="field"><label>Colaborador</label><div class="input timesheet-employee">${escapeHtml(state.selectedMembership?.full_name ?? "")}</div></div>`}
+    <div class="timesheet-actions"><button class="button" type="button" data-action="print-timesheet" ${member ? "" : "disabled"}>Imprimir / salvar PDF</button><button class="button subtle" type="button" data-action="download-timesheet" ${member ? "" : "disabled"}>Baixar CSV</button></div>
+  </section>`;
+  const report = !member
+    ? `<div class="card empty-state"><strong>Selecione um colaborador</strong><p>Escolha uma pessoa para consultar o espelho mensal individual.</p></div>`
+    : state.timesheetLoading
+      ? `<div class="card loading-screen"><div><div class="spinner"></div>Carregando marcações do mês...</div></div>`
+      : state.timesheetError
+        ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>`
+        : `<section class="card timesheet-report" id="timesheet-report">
+          <div class="timesheet-report-heading"><div class="brand-name">GISP <span>Dot</span></div><div><h2>Espelho mensal de ponto</h2><p>${escapeHtml(state.company?.name ?? "")} · ${escapeHtml(member.full_name)} · ${escapeHtml(state.timesheetMonth)}</p></div></div>
+          <div class="grid metrics timesheet-metrics">${metric("Horas apuradas", durationLabel(minutes), "Soma das jornadas registradas", "clock")}${metric("Dias com marcações", String(days.filter((day) => day.events.length).length), "Dias do mês com pelo menos um evento", "check")}${metric("Marcações", String(events), "Eventos armazenados no sistema", "chart")}</div>
+          <div class="table-wrap timesheet-table-wrap"><table class="timesheet-table"><thead><tr><th>DATA</th><th>MARCAÇÕES REGISTRADAS</th><th>TEMPO APURADO</th><th>SITUAÇÃO</th></tr></thead><tbody>${days.map((day) => `<tr><td>${escapeHtml(dateLabelForKey(day.dateKey, state.company!.timezone))}</td><td>${day.events.length ? day.events.map((event) => `<span class="timesheet-event">${escapeHtml(timesheetEventLabel(event))}</span>`).join("") : "—"}</td><td>${day.events.length ? escapeHtml(durationLabel(day.workedMinutes)) : "—"}</td><td>${escapeHtml(day.status)}</td></tr>`).join("")}</tbody><tfoot><tr><th colspan="2">Total do período</th><th>${escapeHtml(durationLabel(minutes))}</th><th>${events} marcação(ões)</th></tr></tfoot></table></div>
+          <p class="timesheet-disclaimer">Relatório informativo gerado a partir das marcações registradas. Não inclui ajustes manuais, ciência/assinatura ou fechamento de ponto e não substitui documento trabalhista validado.</p>
+        </section>`;
+  return `${heading("Espelho de ponto", "Consulte o resumo mensal das marcações da empresa, por colaborador.")}${filter}${state.timesheetError && !member ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>` : ""}${report}`;
+}
+
+async function loadTimesheet(): Promise<void> {
+  if (!supabase || !state.company || state.company.status !== "active") return;
+  if (!state.timesheetMonth) {
+    state.timesheetMonth = localDateKey(new Date(), state.company.timezone).slice(0, 7);
+  }
+  if (state.selectedMembership?.role === "admin" && !state.timesheetMemberId) {
+    state.timesheetEvents = [];
+    state.timesheetLoading = false;
+    state.timesheetError = "";
+    renderWorkspace();
+    return;
+  }
+  const member = timesheetMember();
+  const range = monthRange(state.timesheetMonth, state.company.timezone);
+  if (!member || !range) {
+    state.timesheetEvents = [];
+    state.timesheetLoading = false;
+    state.timesheetError = "Selecione um mês e colaborador válidos.";
+    renderWorkspace();
+    return;
+  }
+  state.timesheetLoading = true;
+  state.timesheetError = "";
+  renderWorkspace();
+  const [start, end] = range;
+  let query = supabase.from("punch_events")
+    .select("id,company_id,member_id,event_type,source,happened_at,latitude,longitude,accuracy_meters,location_status")
+    .eq("company_id", state.company.id)
+    .gte("happened_at", start)
+    .lt("happened_at", end)
+    .order("happened_at");
+  if (state.selectedMembership?.role === "admin") query = query.eq("member_id", member.id);
+  const { data, error } = await query;
+  state.timesheetLoading = false;
+  if (error) {
+    console.error("Could not load monthly punch events", error);
+    state.timesheetError = "Não foi possível carregar o espelho de ponto deste mês.";
+  } else {
+    state.timesheetEvents = data as PunchEvent[];
+  }
+  renderWorkspace();
+}
+
+function csvCell(value: string): string {
+  const safeValue = /^[=+\-@]/.test(value.trim()) ? `'${value}` : value;
+  return `"${safeValue.replaceAll('"', '""')}"`;
+}
+
+function downloadTimesheetCsv(): void {
+  const member = timesheetMember();
+  if (!member || state.timesheetLoading || state.timesheetError) return;
+  const days = timesheetDays();
+  const lines = [
+    ["Data", "Colaborador", "Marcações", "Horas apuradas", "Situação"],
+    ...days.map((day) => [
+      dateLabelForKey(day.dateKey, state.company!.timezone),
+      member.full_name,
+      day.events.map(timesheetEventLabel).join(" | "),
+      day.events.length ? durationLabel(day.workedMinutes) : "",
+      day.status,
+    ]),
+  ];
+  const csv = `\uFEFF${lines.map((line) => line.map(csvCell).join(";")).join("\r\n")}`;
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  const safeName = member.full_name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  anchor.href = url;
+  anchor.download = `espelho-ponto-${safeName}-${state.timesheetMonth}.csv`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function platformWorkspace(): string {
+  const companyRows = state.platformCompanies.map((company) => `<tr>
+    <td><strong>${escapeHtml(company.company_name)}</strong><small class="table-subtext">${escapeHtml(company.company_id)}</small></td>
+    <td>${company.member_count}</td>
+    <td>${pill(company.status === "active" ? "Ativa" : "Suspensa", company.status === "active" ? "green" : "red")}</td>
+    <td>${company.status === "suspended" ? escapeHtml(company.suspension_reason ?? "Sem justificativa") : "—"}</td>
+    <td><button class="button ${company.status === "active" ? "danger" : "subtle"}" type="button" data-company-id="${escapeHtml(company.company_id)}" data-company-status="${company.status === "active" ? "suspended" : "active"}">${company.status === "active" ? "Suspender" : "Reativar"}</button></td>
+  </tr>`).join("");
+  const configStatus = state.platformConfig.token_configured
+    ? `<span class="pill green">Token configurado</span>`
+    : `<span class="pill orange">Não configurado</span>`;
+  return `<div class="platform-header"><div><div class="eyebrow">Administração da plataforma</div><h1>Superadmin</h1><p class="subtitle">Configuração global do GISP Dot e gestão das empresas.</p></div>
+    <div class="platform-actions">${state.selectedMembership ? `<button class="button" type="button" data-action="back-to-company">Voltar para empresa</button>` : ""}<button class="icon-button" type="button" aria-label="Sair da conta" title="Sair da conta" data-action="signout">${icon.logout}</button></div>
+  </div>
+  ${state.feedback ? `<div class="alert ${state.feedbackType}" style="margin-bottom:16px">${escapeHtml(state.feedback)}</div>` : ""}
+  <section class="card"><div class="card-heading"><div><h2>Conexão global Uazapi</h2><p>Token administrativo armazenado criptografado no servidor; ele nunca é retornado à interface.</p></div>${configStatus}</div>
+    <form class="platform-config-form" data-form="save-platform-config">
+      <div class="field"><label for="uazapi-base-url">URL base HTTPS</label><input class="input" id="uazapi-base-url" name="base_url" type="url" value="${escapeHtml(state.platformConfig.base_url)}" placeholder="https://api.uazapi.com" required></div>
+      <div class="field"><label for="uazapi-admin-token">Token global de administrador (admintoken)</label><input class="input" id="uazapi-admin-token" name="admin_token" type="password" autocomplete="new-password" placeholder="${state.platformConfig.token_configured ? "Deixe vazio para manter o token atual" : "Informe o token global"}" ${state.platformConfig.token_configured ? "" : "required"}></div>
+      <div class="platform-form-actions"><small>Salvar um novo token substitui o atual. Configure primeiro a chave de criptografia da Edge Function no Supabase.</small><button class="button primary" type="submit">Salvar configuração Uazapi</button></div>
+    </form>
+  </section>
+  <section class="card table-card platform-company-card"><div class="table-heading"><div><h2>Empresas cadastradas</h2><p>${state.platformCompanies.length} empresa(s)</p></div><button class="button" type="button" data-action="refresh-platform">Atualizar</button></div>
+    <div class="table-wrap"><table><thead><tr><th>EMPRESA</th><th>VÍNCULOS</th><th>STATUS</th><th>MOTIVO DA SUSPENSÃO</th><th>AÇÃO</th></tr></thead><tbody>${companyRows || `<tr><td colspan="5"><div class="empty-state">Nenhuma empresa cadastrada.</div></td></tr>`}</tbody></table></div>
+  </section>
+  <p class="platform-note">As suspensões e reativações são registradas para auditoria. Suspender uma empresa bloqueia o registro de ponto, o acesso aos dados operacionais e novos convites; a empresa pode ser reativada por um superadmin.</p>`;
+}
+
+async function loadPlatformWorkspace(): Promise<void> {
+  if (!supabase || !state.isPlatformSuperadmin) return;
+  state.platformLoading = true;
+  state.feedback = "";
+  renderWorkspace();
+  const [companiesResult, configResult] = await Promise.all([
+    supabase.rpc("platform_list_companies"),
+    supabase.functions.invoke("platform-config", { body: { action: "read" } }),
+  ]);
+  if (companiesResult.error || configResult.error) {
+    console.error("Could not load platform administration data", companiesResult.error, configResult.error);
+    state.feedback = "Não foi possível carregar a administração global. Confira as migrações e a publicação da Edge Function platform-config.";
+    state.feedbackType = "error";
+  } else {
+    const configData = configResult.data as PlatformConfig;
+    if (configResult.data?.error) {
+      state.feedback = String(configResult.data.message ?? "Não foi possível ler a configuração Uazapi.");
+      state.feedbackType = "error";
+    } else {
+      state.platformCompanies = companiesResult.data as PlatformCompany[];
+      state.platformConfig = {
+        base_url: configData.base_url ?? "",
+        token_configured: Boolean(configData.token_configured),
+      };
+    }
+  }
+  state.platformLoading = false;
+  renderWorkspace();
+}
+
+async function updatePlatformCompanyStatus(companyId: string, nextStatus: "active" | "suspended"): Promise<void> {
+  if (!supabase || !state.isPlatformSuperadmin) return;
+  const company = state.platformCompanies.find((item) => item.company_id === companyId);
+  if (!company) {
+    feedback("A empresa selecionada não foi encontrada. Atualize a lista e tente novamente.", "error");
+    return;
+  }
+  let reason: string | null = null;
+  if (nextStatus === "suspended") {
+    const enteredReason = window.prompt(`Informe o motivo da suspensão de “${company.company_name}” (mínimo 5 caracteres):`);
+    if (enteredReason === null) return;
+    reason = enteredReason.trim();
+    if (reason.length < 5 || reason.length > 500) {
+      feedback("O motivo da suspensão deve ter entre 5 e 500 caracteres.", "error");
+      return;
+    }
+  }
+  const confirmation = nextStatus === "suspended"
+    ? `Suspender “${company.company_name}”? O registro de ponto e o acesso operacional serão bloqueados.`
+    : `Reativar “${company.company_name}” e liberar novamente o acesso?`;
+  if (!window.confirm(confirmation)) return;
+
+  const { error } = await supabase.rpc("set_company_status", {
+    p_company_id: companyId,
+    p_status: nextStatus,
+    p_reason: reason,
+  });
+  if (error) {
+    console.error("Could not change company status", error);
+    feedback(errorText(error, "Não foi possível alterar o status da empresa."), "error");
+    return;
+  }
+  await loadPlatformWorkspace();
+  state.feedback = nextStatus === "suspended" ? "Empresa suspensa." : "Empresa reativada.";
+  state.feedbackType = "success";
+  renderWorkspace();
 }
 
 function renderWorkspace(): void {
@@ -770,6 +1101,12 @@ function renderWorkspace(): void {
   }
   if (state.loading) {
     root.innerHTML = loadingView();
+    return;
+  }
+  if (state.isPlatformSuperadmin && (state.view === "platform" || !state.selectedMembership)) {
+    root.innerHTML = state.platformLoading
+      ? loadingView("Carregando administração global...")
+      : `<main class="platform-screen">${platformWorkspace()}</main>`;
     return;
   }
   if (!state.company && state.selectedMembership) {
@@ -787,6 +1124,14 @@ function renderWorkspace(): void {
     renderOnboarding();
     return;
   }
+  if (state.company.status === "suspended") {
+    root.innerHTML = `<main class="auth-screen"><section class="auth-card">${brand()}<div class="eyebrow">Acesso suspenso</div><h1>${escapeHtml(state.company.name)}</h1>
+      <p class="subtitle">Esta empresa está temporariamente desativada no GISP Dot. O registro de ponto e o acesso aos dados operacionais estão bloqueados.</p>
+      ${state.company.suspension_reason ? `<div class="alert">${escapeHtml(state.company.suspension_reason)}</div>` : ""}
+      <div class="platform-actions" style="margin-top:20px">${state.isPlatformSuperadmin ? `<button class="button primary" type="button" data-view="platform">Administração global</button>` : ""}<button class="button" type="button" data-action="signout">Sair da conta</button></div>
+    </section></main>`;
+    return;
+  }
   const isAdmin = state.selectedMembership.role === "admin";
   const views: Record<View, () => string> = {
     overview: () => isAdmin ? adminOverview() : employeeOverview(),
@@ -795,8 +1140,10 @@ function renderWorkspace(): void {
     reports: reportsView,
     whatsapp: whatsappView,
     profile: profileView,
+    timesheet: timesheetView,
+    platform: platformWorkspace,
   };
-  const content = !isAdmin && state.view !== "overview" && state.view !== "profile"
+  const content = !isAdmin && state.view !== "overview" && state.view !== "profile" && state.view !== "timesheet"
     ? employeeOverview()
     : views[state.view]();
   renderShell(content);
@@ -821,12 +1168,19 @@ function render(): void {
 
 async function loadWorkspace(membership: Membership): Promise<void> {
   if (!supabase) return;
+  const companyChanged = state.selectedMembership?.company_id !== membership.company_id;
   state.loading = true;
   state.selectedMembership = membership;
   state.company = null;
+  if (companyChanged) {
+    state.timesheetMonth = "";
+    state.timesheetMemberId = "";
+    state.timesheetEvents = [];
+    state.timesheetError = "";
+  }
   renderWorkspace();
   const [companyResult, membersResult, schedulesResult, employeeProfilesResult, compensationResult] = await Promise.all([
-    supabase.from("companies").select("id,name,timezone").eq("id", membership.company_id).single(),
+    supabase.from("companies").select("id,name,timezone,status,suspended_at,suspension_reason").eq("id", membership.company_id).single(),
     supabase.from("company_members").select("*").eq("company_id", membership.company_id).order("full_name"),
     supabase.from("work_schedules").select("*").eq("company_id", membership.company_id).order("name"),
     supabase.from("employee_profiles").select("*").eq("company_id", membership.company_id),
@@ -912,6 +1266,9 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
     state.memberships = [];
     state.selectedMembership = null;
     state.profileMemberId = null;
+    state.isPlatformSuperadmin = false;
+    state.platformCompanies = [];
+    state.platformConfig = { base_url: "", token_configured: false };
     state.company = null;
     state.members = [];
     state.employeeProfiles = [];
@@ -927,6 +1284,18 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
   if (activateError) {
     console.error("Could not activate invited memberships", activateError);
   }
+  const { data: superadminData, error: superadminError } = await supabase.rpc("is_platform_superadmin");
+  if (superadminError) {
+    console.error("Could not check platform superadmin access", superadminError);
+    state.loading = false;
+    state.feedback = "Não foi possível verificar o acesso global. Aplique as migrações do Supabase e tente novamente.";
+    state.feedbackType = "error";
+    renderWorkspace();
+    return;
+  }
+  state.isPlatformSuperadmin = Boolean(superadminData);
+  if (state.isPlatformSuperadmin) state.view = "platform";
+  else if (state.view === "platform") state.view = "overview";
   const { data, error } = await supabase.from("company_members")
     .select("id,company_id,user_id,full_name,email,role,status,schedule_id,badge_photo_path,created_at")
     .eq("user_id", user.id)
@@ -945,16 +1314,24 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
     state.memberships = [];
     state.selectedMembership = null;
     state.profileMemberId = null;
+    state.platformCompanies = [];
+    state.platformConfig = { base_url: "", token_configured: false };
     state.company = null;
     state.members = [];
     state.employeeProfiles = [];
     state.employeeCompensation = [];
     state.loading = false;
+    if (state.isPlatformSuperadmin) {
+      state.view = "platform";
+      await loadPlatformWorkspace();
+      return;
+    }
+    state.view = "overview";
     renderWorkspace();
     return;
   }
   const { data: companiesData, error: companiesError } = await supabase.from("companies")
-    .select("id,name,timezone")
+    .select("id,name,timezone,status,suspended_at,suspension_reason")
     .in("id", memberships.map((membership) => membership.company_id));
   if (companiesError) {
     console.error("Could not load memberships' companies", companiesError);
@@ -970,6 +1347,7 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
     ?? state.memberships[0];
   state.selectedMembership = selected;
   await loadWorkspace(selected);
+  if (state.isPlatformSuperadmin) await loadPlatformWorkspace();
 }
 
 async function refreshWorkspace(): Promise<void> {
@@ -1204,6 +1582,33 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
         : "Convite enviado por e-mail. Após aceitar e entrar, a pessoa poderá completar a ficha em Meu perfil.");
       return;
     }
+    if (formType === "save-platform-config") {
+      if (!state.isPlatformSuperadmin) throw new Error("Somente um superadministrador pode alterar esta configuração.");
+      const { data, error } = await supabase.functions.invoke("platform-config", {
+        body: {
+          action: "save",
+          base_url: String(values.get("base_url") ?? ""),
+          admin_token: String(values.get("admin_token") ?? ""),
+        },
+      });
+      if (error instanceof FunctionsHttpError) {
+        const details = await error.context.json().catch(() => null) as { message?: string } | null;
+        throw new Error(details?.message || "O servidor recusou a configuração Uazapi.");
+      }
+      if (error instanceof FunctionsRelayError) {
+        throw new Error("Não foi possível iniciar a função platform-config. Publique a Edge Function no Supabase.");
+      }
+      if (error instanceof FunctionsFetchError) {
+        throw new Error("Não foi possível conectar à Edge Function platform-config.");
+      }
+      if (error) throw error;
+      if (data?.error) throw new Error(data.message || "Não foi possível salvar a configuração Uazapi.");
+      await loadPlatformWorkspace();
+      state.feedback = "Configuração Uazapi salva com segurança.";
+      state.feedbackType = "success";
+      renderWorkspace();
+      return;
+    }
     if (formType === "create-schedule") {
       if (!state.company) throw new Error("Empresa não selecionada.");
       const workingDays = values.getAll("working_days").map(Number);
@@ -1370,15 +1775,33 @@ root.addEventListener("click", (event) => {
     renderWorkspace();
     return;
   }
+  const companyStatusButton = target.closest<HTMLElement>("[data-company-status]");
+  if (companyStatusButton?.dataset.companyId && state.isPlatformSuperadmin) {
+    void updatePlatformCompanyStatus(
+      companyStatusButton.dataset.companyId,
+      companyStatusButton.dataset.companyStatus as "active" | "suspended",
+    );
+    return;
+  }
   const viewButton = target.closest<HTMLElement>("[data-view]");
-  if (viewButton && (state.selectedMembership?.role === "admin" || viewButton.dataset.view === "profile")) {
+  if (viewButton && (
+    state.selectedMembership?.role === "admin"
+    || viewButton.dataset.view === "profile"
+    || viewButton.dataset.view === "timesheet"
+    || (viewButton.dataset.view === "platform" && state.isPlatformSuperadmin)
+  )) {
     state.view = viewButton.dataset.view as View;
     if (state.view === "profile" && state.selectedMembership?.role === "admin") {
       state.profileMemberId = null;
     }
+    if (state.view === "timesheet" && state.selectedMembership?.role === "admin") {
+      state.timesheetMemberId = "";
+    }
     state.menuOpen = false;
     clearFeedback();
     renderWorkspace();
+    if (state.view === "timesheet") void loadTimesheet();
+    if (state.view === "platform") void loadPlatformWorkspace();
     return;
   }
   const authButton = target.closest<HTMLElement>("[data-auth-view]");
@@ -1410,6 +1833,16 @@ root.addEventListener("click", (event) => {
   } else if (action === "focus-invite") {
     document.getElementById("invite-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
     document.querySelector<HTMLInputElement>("#invite-name")?.focus({ preventScroll: true });
+  } else if (action === "refresh-platform" && state.isPlatformSuperadmin) {
+    void loadPlatformWorkspace();
+  } else if (action === "back-to-company" && state.selectedMembership) {
+    state.view = "overview";
+    clearFeedback();
+    renderWorkspace();
+  } else if (action === "print-timesheet") {
+    window.print();
+  } else if (action === "download-timesheet") {
+    downloadTimesheetCsv();
   }
   const punch = target.closest<HTMLElement>("[data-punch]")?.dataset.punch as PunchType | undefined;
   if (punch) void registerPunch(punch);
@@ -1425,6 +1858,16 @@ root.addEventListener("change", (event) => {
   if (target.dataset.action === "switch-company") {
     const membership = state.memberships.find((item) => item.company_id === target.value);
     if (membership) void loadWorkspace(membership);
+    return;
+  }
+  if (target.dataset.action === "timesheet-month" && target instanceof HTMLInputElement) {
+    state.timesheetMonth = target.value;
+    void loadTimesheet();
+    return;
+  }
+  if (target.dataset.action === "timesheet-member" && target instanceof HTMLSelectElement) {
+    state.timesheetMemberId = target.value;
+    void loadTimesheet();
     return;
   }
   const memberId = target.dataset.assign;

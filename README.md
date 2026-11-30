@@ -70,6 +70,33 @@ Remuneração e dados de pagamento ficam em uma tabela separada. O colaborador p
 
 Trate CPF, documentos, endereço, dados bancários e salário como dados pessoais restritos: limite o número de administradores, defina retenção e descarte adequados, e valide os procedimentos de admissão e obrigações legais com o responsável de RH/contabilidade antes de usar em produção.
 
+### Superadmin global, Uazapi e empresas
+
+A migração `20261130193100_add_platform_admin_and_company_controls.sql` cria o papel global de superadmin, a configuração protegida da Uazapi e os controles de ativação das empresas. Aplique todas as migrações no Supabase antes de publicar a nova versão.
+
+O superadmin não é criado pelo cadastro público. Primeiro crie/ative a conta normalmente; depois, no **SQL Editor** do Supabase, promova explicitamente o usuário confiável:
+
+```sql
+insert into public.platform_superadmins (user_id)
+select id from auth.users
+where lower(email) = lower('EMAIL_DA_CONTA_SUPERADMIN')
+on conflict (user_id) do nothing;
+```
+
+Publique a Edge Function que salva a configuração global:
+
+```sh
+npx supabase functions deploy platform-config
+```
+
+Antes de salvar o token pela tela **Administração global**, gere uma chave de criptografia e cadastre-a em **Supabase → Edge Functions → Secrets** como `UAZAPI_CONFIG_ENCRYPTION_KEY` (chave Base64 de 32 bytes). Por exemplo, gere o valor localmente com `openssl rand -base64 32`; não o adicione ao Git, às variáveis `VITE_*` ou ao Cloudflare Pages. Configure também `GISP_DOT_APP_URL` e, se necessário, `GISP_DOT_ALLOWED_ORIGINS` para permitir a origem do site. A interface aceita a URL HTTPS e o token global administrativo (`admintoken`); o token é gravado criptografado com AES-GCM, nunca devolvido ao navegador. Se trocar a chave de criptografia, informe novamente o token na configuração antes de descartar a chave anterior.
+
+Superadmins podem suspender ou reativar empresas. A suspensão bloqueia o registro de ponto, o acesso operacional e novos convites; motivo e alteração ficam registrados para auditoria. Para reativar, use novamente a tela global.
+
+### Espelho mensal de ponto
+
+O colaborador consulta o próprio espelho mensal; administradores escolhem um colaborador da empresa. O relatório lista as marcações originais, total de tempo apurado e situações incompletas, com exportação CSV e impressão/salvamento em PDF pelo navegador. É informativo: não possui assinatura, ajuste manual ou fechamento mensal e não substitui o documento trabalhista oficial validado.
+
 O diretório `supabase/` e o arquivo `supabase/config.toml` devem estar presentes no repositório. O CLI guarda o vínculo local do projeto em arquivos temporários ignorados pelo Git; não adicione esses arquivos nem credenciais ao commit.
 
 ## Cloudflare Pages
@@ -94,4 +121,4 @@ Use a URL e a chave publicável do projeto Supabase. Depois de criar o endereço
 
 As coordenadas são uma referência fornecida pelo navegador e podem ser imprecisas ou falsificadas; não são prova antifraude nem rastreamento contínuo. A pessoa precisa permitir geolocalização no navegador e o site deve estar em HTTPS (localhost também é aceito para desenvolvimento). O mapa abre externamente no OpenStreetMap.
 
-O fluxo por WhatsApp/Uazapi, ajustes auditáveis de ponto, regras completas de banco de horas e relatórios legais ainda não estão implementados. Defina acesso e retenção dos dados de localização e valide requisitos trabalhistas e de LGPD antes de usar para controle oficial de jornada.
+O registro de ponto via WhatsApp/Uazapi ainda não está ativado; a configuração global de URL e token é apenas a preparação administrativa, ainda faltam o fluxo de instância, o webhook e a associação segura dos números aos colaboradores. Ajustes auditáveis de ponto, regras completas de banco de horas e relatórios legais também não estão implementados. Defina acesso e retenção dos dados de localização e valide requisitos trabalhistas e de LGPD antes de usar para controle oficial de jornada.

@@ -132,6 +132,19 @@ Deno.serve(async (request) => {
     }, 400, corsOrigin);
   }
 
+  const { data: company, error: companyError } = await callerClient
+    .from("companies")
+    .select("status")
+    .eq("id", companyId)
+    .maybeSingle();
+  if (companyError) {
+    console.error("Could not verify company status for invitation", companyError.code);
+    return jsonResponse({ error: "company_status_check_failed", message: "Não foi possível verificar o status da empresa." }, 500, corsOrigin);
+  }
+  if (!company || company.status !== "active") {
+    return jsonResponse({ error: "company_suspended", message: "Esta empresa está suspensa e não pode enviar convites." }, 403, corsOrigin);
+  }
+
   const { data: adminMembership, error: membershipError } = await callerClient
     .from("company_members")
     .select("id")

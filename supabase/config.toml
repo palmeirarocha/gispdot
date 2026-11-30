@@ -19,3 +19,6 @@ enabled = false
 
 [functions.invite-member]
 verify_jwt = true
+
+[functions.platform-config]
+verify_jwt = true
