@@ -24,6 +24,24 @@ type PlatformCompany = {
   member_count: number;
 };
 type PlatformConfig = { base_url: string; token_configured: boolean };
+type UazapiInstance = {
+  instance_exists: boolean;
+  instance_name: string | null;
+  webhook_configured: boolean;
+  connected: boolean;
+  phone_number: string | null;
+  profile_name: string;
+  qrcode: string;
+  paircode: string;
+  status: string;
+};
+type WhatsappLinkStatus = {
+  linked: boolean;
+  phone_number: string | null;
+  whatsapp_number: string | null;
+  instance_ready: boolean;
+  instance_connected: boolean;
+};
 type Membership = {
   id: string;
   company_id: string;
@@ -88,7 +106,12 @@ type AppState = {
   isPlatformSuperadmin: boolean;
   platformCompanies: PlatformCompany[];
   platformConfig: PlatformConfig;
+  uazapiInstance: UazapiInstance;
+  uazapiBusy: boolean;
   platformLoading: boolean;
+  whatsappLinkStatus: WhatsappLinkStatus | null;
+  whatsappLinkCode: { code: string; expires_at: string } | null;
+  whatsappLinkBusy: boolean;
   timesheetMonth: string;
   timesheetMemberId: string;
   timesheetEvents: PunchEvent[];
@@ -100,6 +123,12 @@ type AppState = {
   theme: "light" | "dark";
   menuOpen: boolean;
 };
+
+type Route =
+  | { kind: "auth"; view: "login" | "signup" | "forgot" | "reset-password" }
+  | { kind: "onboarding" }
+  | { kind: "view"; view: View; profileMemberId?: string }
+  | { kind: "root" };
 
 const state: AppState = {
   session: null,
@@ -120,7 +149,22 @@ const state: AppState = {
   isPlatformSuperadmin: false,
   platformCompanies: [],
   platformConfig: { base_url: "", token_configured: false },
+  uazapiInstance: {
+    instance_exists: false,
+    instance_name: null,
+    webhook_configured: false,
+    connected: false,
+    phone_number: null,
+    profile_name: "",
+    qrcode: "",
+    paircode: "",
+    status: "disconnected",
+  },
+  uazapiBusy: false,
   platformLoading: false,
+  whatsappLinkStatus: null,
+  whatsappLinkCode: null,
+  whatsappLinkBusy: false,
   timesheetMonth: "",
   timesheetMemberId: "",
   timesheetEvents: [],
@@ -136,6 +180,102 @@ const state: AppState = {
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("App root element is missing");
 const root = app;
+
+const viewPaths: Record<View, string> = {
+  overview: "/dashboard",
+  team: "/employees",
+  schedules: "/schedules",
+  reports: "/reports",
+  whatsapp: "/whatsapp",
+  profile: "/profile",
+  timesheet: "/timesheet",
+  platform: "/platform",
+};
+
+function routeFromPath(pathname: string): Route {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === "/login") return { kind: "auth", view: "login" };
+  if (path === "/signup") return { kind: "auth", view: "signup" };
+  if (path === "/forgot-password") return { kind: "auth", view: "forgot" };
+  if (path === "/reset-password") return { kind: "auth", view: "reset-password" };
+  if (path === "/onboarding") return { kind: "onboarding" };
+  const profileMatch = path.match(/^\/(?:employees|team)\/([0-9a-f-]{36})$/i);
+  if (profileMatch) return { kind: "view", view: "profile", profileMemberId: profileMatch[1] };
+  const routes: Record<string, View> = {
+    "/dashboard": "overview",
+    "/employees": "team",
+    "/team": "team",
+    "/schedules": "schedules",
+    "/reports": "reports",
+    "/whatsapp": "whatsapp",
+    "/profile": "profile",
+    "/timesheet": "timesheet",
+    "/platform": "platform",
+  };
+  return routes[path] ? { kind: "view", view: routes[path] } : { kind: "root" };
+}
+
+function routePathForView(view: View): string {
+  if (view === "profile" && state.profileMemberId) {
+    return `/employees/${encodeURIComponent(state.profileMemberId)}`;
+  }
+  return viewPaths[view];
+}
+
+function setBrowserRoute(path: string, replace = false): void {
+  const target = new URL(path, window.location.origin);
+  const relativePath = `${target.pathname}${target.search}${target.hash}`;
+  const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (relativePath === currentPath) return;
+  if (replace) window.history.replaceState(null, "", relativePath);
+  else window.history.pushState(null, "", relativePath);
+}
+
+function applyLocationToState(): Route {
+  const route = routeFromPath(window.location.pathname);
+  if (route.kind === "auth") {
+    if (route.view === "reset-password") {
+      state.resetRequired = Boolean(state.session);
+    } else {
+      state.authView = route.view;
+      state.resetRequired = false;
+    }
+  } else if (route.kind === "onboarding") {
+    state.view = "overview";
+  } else if (route.kind === "view") {
+    state.view = route.view;
+    state.profileMemberId = route.profileMemberId ?? null;
+  } else {
+    state.view = "overview";
+  }
+  return route;
+}
+
+function loginRedirectPath(): string {
+  const candidate = new URLSearchParams(window.location.search).get("next");
+  if (!candidate || !candidate.startsWith("/") || candidate.startsWith("//")) return "/dashboard";
+  const route = routeFromPath(new URL(candidate, window.location.origin).pathname);
+  return route.kind === "view" || route.kind === "onboarding" ? candidate : "/dashboard";
+}
+
+function protectAutofill(): void {
+  for (const form of root.querySelectorAll<HTMLFormElement>("form[data-form]")) {
+    const formType = form.dataset.form;
+    const credentialForm = formType === "login" || formType === "signup" || formType === "forgot" || formType === "reset-password";
+    if (!credentialForm) form.autocomplete = "off";
+  }
+  for (const input of root.querySelectorAll<HTMLInputElement>("input")) {
+    const formType = input.closest<HTMLFormElement>("form[data-form]")?.dataset.form;
+    if (!["login", "signup", "forgot", "reset-password"].includes(formType ?? "")) {
+      input.autocomplete = "off";
+    }
+  }
+}
+
+function navigateToView(view: View, replace = false): void {
+  state.view = view;
+  setBrowserRoute(routePathForView(view), replace);
+}
 
 const icon = {
   grid: '<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>',
@@ -174,11 +314,12 @@ function escapeHtml(value: unknown): string {
 function renderPasswordReset(): void {
   root.innerHTML = `<main class="auth-screen"><section class="auth-card">
     ${brand()}<h1>${state.needsInitialPassword ? "Crie sua senha" : "Defina sua nova senha"}</h1><p class="subtitle">Escolha uma senha com pelo menos 8 caracteres.</p>
-    <form class="form-stack" data-form="reset-password">
+    <form class="form-stack" data-form="reset-password" autocomplete="on">
       <div class="field"><label for="new-password">Nova senha</label><input class="input" id="new-password" name="password" type="password" autocomplete="new-password" minlength="8" required></div>
       ${authFeedback()}<button class="button primary" type="submit">Salvar nova senha</button>
     </form>
   </section></main>`;
+  protectAutofill();
 }
 
 function setTheme(theme: "light" | "dark"): void {
@@ -330,9 +471,9 @@ function renderAuth(): void {
       ? "Cadastre sua conta para criar a empresa e configurar o GISP Dot."
       : forgot ? "Enviaremos um link para o e-mail cadastrado."
         : "Entre para registrar sua jornada ou gerenciar sua equipe."}</p>
-    <form class="form-stack" data-form="${signup ? "signup" : forgot ? "forgot" : "login"}">
+    <form class="form-stack" data-form="${signup ? "signup" : forgot ? "forgot" : "login"}" autocomplete="on">
       ${signup ? `<div class="field"><label for="full_name">Seu nome</label><input class="input" id="full_name" name="full_name" autocomplete="name" minlength="2" maxlength="120" required></div>` : ""}
-      <div class="field"><label for="email">E-mail</label><input class="input" id="email" name="email" type="email" autocomplete="email" required></div>
+      <div class="field"><label for="email">E-mail</label><input class="input" id="email" name="email" type="email" autocomplete="${signup || forgot ? "email" : "username"}" required></div>
       ${forgot ? "" : `<div class="field"><label for="password">Senha</label><input class="input" id="password" name="password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" minlength="${signup ? 8 : 1}" required></div>`}
       ${authFeedback()}
       <button class="button primary" type="submit">${signup ? "Criar conta" : forgot ? "Enviar link de recuperação" : "Entrar"}</button>
@@ -343,13 +484,14 @@ function renderAuth(): void {
         ? `Já tem uma conta? <button type="button" data-auth-view="login">Entrar</button>`
         : `<button type="button" data-auth-view="signup">Criar conta</button> · <button type="button" data-auth-view="forgot">Esqueci minha senha</button>`}</div>
   </section></main>`;
+  protectAutofill();
 }
 
 function renderOnboarding(): void {
   root.innerHTML = `<main class="auth-screen"><section class="auth-card">
     ${brand()}<div class="eyebrow">Primeira configuração</div><h1>Crie sua empresa</h1>
     <p class="subtitle">Sua conta será a administradora. Depois, convide colaboradores para acessar a organização.</p>
-    <form class="form-stack" data-form="create-company">
+    <form class="form-stack" data-form="create-company" autocomplete="off">
       <div class="field"><label for="company_name">Nome da empresa</label><input class="input" id="company_name" name="company_name" autocomplete="organization" minlength="2" maxlength="120" required></div>
       <div class="field"><label for="timezone">Fuso horário</label><select class="select" id="timezone" name="timezone"><option value="America/Sao_Paulo">Brasília — America/Sao_Paulo</option><option value="America/Manaus">Manaus — America/Manaus</option><option value="America/Belem">Belém — America/Belem</option><option value="America/Rio_Branco">Rio Branco — America/Rio_Branco</option></select></div>
       ${authFeedback()}
@@ -357,6 +499,7 @@ function renderOnboarding(): void {
     </form>
     <div class="auth-foot"><button type="button" data-action="signout">Sair da conta</button></div>
   </section></main>`;
+  protectAutofill();
 }
 
 function navButton(item: { id: View; label: string; symbol: keyof typeof icon }): string {
@@ -369,7 +512,7 @@ function renderShell(content: string): void {
   const title = navItems.find((item) => item.id === state.view)?.label ?? "Visão geral";
   const companyNavItems = isAdmin
     ? navItems
-    : navItems.filter((item) => ["overview", "timesheet", "profile"].includes(item.id));
+    : navItems.filter((item) => ["overview", "timesheet", "whatsapp", "profile"].includes(item.id));
   const companyOptions = state.memberships.length > 1
     ? `<select class="select company-select" aria-label="Selecionar empresa" data-action="switch-company">${state.memberships.map((item) => {
       const company = (item as Membership & { company?: Company }).company;
@@ -401,6 +544,7 @@ function renderShell(content: string): void {
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>`;
+  protectAutofill();
 }
 
 function heading(title: string, subtitle: string, action = ""): string {
@@ -816,10 +960,125 @@ function reportsView(): string {
 }
 
 function whatsappView(): string {
-  return `${heading("Ponto via WhatsApp", "Integração planejada para uma próxima etapa do produto.")}
-    <section class="card"><div class="card-heading"><div><h2>Conexão Uazapi</h2><p>O registro via WhatsApp usará o mesmo fluxo de validação do ponto web.</p></div>${pill("Fluxo não ativado", "orange")}</div>
-      <div class="alert">A URL e o token global são gerenciados no painel do superadmin. Ainda é necessário configurar a instância, o webhook e a associação segura dos números aos colaboradores. Nenhum token é enviado ao navegador.</div>
+  const link = state.whatsappLinkStatus;
+  const linkedPhone = link?.phone_number
+    ? `${link.phone_number.slice(0, -4).replace(/\d/g, "•")}${link.phone_number.slice(-4)}`
+    : "";
+  const statusPill = state.whatsappLinkBusy
+    ? pill("Verificando", "orange")
+    : link?.linked ? pill("Número vinculado", "green") : pill("Número não vinculado", "orange");
+  const linkCode = state.whatsappLinkCode
+    ? `<div class="alert success"><strong>Código temporário:</strong><code class="whatsapp-link-code">VINCULAR ${escapeHtml(state.whatsappLinkCode.code)}</code>
+        <p>Expira às ${escapeHtml(new Date(state.whatsappLinkCode.expires_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }))}. Envie o comando pelo WhatsApp que deseja vincular.</p></div>`
+    : "";
+  const destination = link?.whatsapp_number
+    ? `<strong>WhatsApp do GISP Dot:</strong> +${escapeHtml(link.whatsapp_number)}`
+    : `<span class="muted">O número oficial aparecerá aqui após a administração conectar a instância e atualizar o status.</span>`;
+  return `${heading("Ponto via WhatsApp", "Vincule seu número com segurança e registre as etapas da jornada por mensagem.")}
+    <section class="card"><div class="card-heading"><div><h2>Vínculo deste acesso</h2><p>O código expira em 10 minutos e só pode ser usado uma vez.</p></div>${statusPill}</div>
+      <p>${link?.linked ? `Número associado: +${escapeHtml(linkedPhone)}` : "Nenhum número está associado a este acesso."}</p>
+      <p>${destination}</p>
+      ${link?.instance_ready && link.instance_connected ? "" : `<div class="alert">A instância global ainda não está pronta ou conectada. A administração precisa conectar o WhatsApp e configurar o webhook antes do vínculo.</div>`}
+      ${linkCode}
+      <div class="platform-actions">
+        <button class="button primary" type="button" data-action="create-whatsapp-link" ${state.whatsappLinkBusy || !link?.instance_ready || !link.instance_connected ? "disabled" : ""}>${link?.linked ? "Vincular outro número" : "Gerar código de vínculo"}</button>
+        ${link?.linked ? `<button class="button danger" type="button" data-action="revoke-whatsapp-link" ${state.whatsappLinkBusy ? "disabled" : ""}>Desvincular número</button>` : ""}
+        <button class="button subtle" type="button" data-action="refresh-whatsapp-link" ${state.whatsappLinkBusy ? "disabled" : ""}>Atualizar status</button>
+      </div>
+    </section>
+    <section class="card"><div class="card-heading"><div><h2>Comandos disponíveis</h2><p>Envie uma mensagem direta ao WhatsApp do GISP Dot.</p></div></div>
+      <div class="table-wrap"><table><thead><tr><th>COMANDO</th><th>AÇÃO</th></tr></thead><tbody>
+        <tr><td><code>ENTRADA</code></td><td>Iniciar a jornada</td></tr>
+        <tr><td><code>INTERVALO</code></td><td>Iniciar o intervalo</td></tr>
+        <tr><td><code>RETORNO</code></td><td>Voltar do intervalo</td></tr>
+        <tr><td><code>SAÍDA</code></td><td>Encerrar a jornada</td></tr>
+        <tr><td><code>AJUDA</code></td><td>Mostrar as opções</td></tr>
+      </tbody></table></div>
+      <p class="platform-note">As marcações seguem as mesmas regras de sequência e empresa ativa do ponto web. O WhatsApp não envia localização GPS.</p>
     </section>`;
+}
+
+async function loadWhatsappLinkStatus(): Promise<void> {
+  const membership = state.selectedMembership;
+  if (!supabase || !membership) return;
+  state.whatsappLinkBusy = true;
+  renderWorkspace();
+  const { data, error } = await supabase.rpc("get_whatsapp_link_status", {
+    p_member_id: membership.id,
+  });
+  state.whatsappLinkBusy = false;
+  if (error) {
+    console.error("Could not load WhatsApp link status", error);
+    state.feedback = errorText(error, "Não foi possível consultar o vínculo do WhatsApp. Aplique a migração de integração.");
+    state.feedbackType = "error";
+  } else {
+    state.whatsappLinkStatus = data as WhatsappLinkStatus;
+  }
+  renderWorkspace();
+}
+
+async function createWhatsappLinkCode(): Promise<void> {
+  const membership = state.selectedMembership;
+  if (!supabase || !membership || state.whatsappLinkBusy) return;
+  state.whatsappLinkBusy = true;
+  state.feedback = "";
+  renderWorkspace();
+  try {
+    const { data, error } = await supabase.rpc("create_whatsapp_link_code", {
+      p_member_id: membership.id,
+    });
+    if (error) throw error;
+    const row = Array.isArray(data) ? data[0] : null;
+    if (!row || typeof row.link_code !== "string" || typeof row.expires_at !== "string") {
+      throw new Error("O servidor não retornou um código de vínculo válido.");
+    }
+    state.whatsappLinkCode = { code: row.link_code, expires_at: row.expires_at };
+    state.feedback = "Código gerado. Envie o comando exibido para o WhatsApp do GISP Dot.";
+    state.feedbackType = "success";
+  } catch (error) {
+    console.error("Could not create WhatsApp link code", error);
+    state.feedback = errorText(error, "Não foi possível gerar o código de vínculo.");
+    state.feedbackType = "error";
+  } finally {
+    state.whatsappLinkBusy = false;
+    renderWorkspace();
+  }
+}
+
+async function revokeWhatsappLink(): Promise<void> {
+  const membership = state.selectedMembership;
+  if (!supabase || !membership || state.whatsappLinkBusy) return;
+  if (!window.confirm("Desvincular este número do ponto via WhatsApp?")) return;
+  state.whatsappLinkBusy = true;
+  state.feedback = "";
+  renderWorkspace();
+  try {
+    const { error } = await supabase.rpc("revoke_whatsapp_link", {
+      p_member_id: membership.id,
+    });
+    if (error) throw error;
+    state.whatsappLinkStatus = {
+      ...(state.whatsappLinkStatus ?? {
+        linked: false,
+        phone_number: null,
+        whatsapp_number: null,
+        instance_ready: false,
+        instance_connected: false,
+      }),
+      linked: false,
+      phone_number: null,
+    };
+    state.whatsappLinkCode = null;
+    state.feedback = "Número desvinculado.";
+    state.feedbackType = "success";
+  } catch (error) {
+    console.error("Could not revoke WhatsApp link", error);
+    state.feedback = errorText(error, "Não foi possível desvincular o número.");
+    state.feedbackType = "error";
+  } finally {
+    state.whatsappLinkBusy = false;
+    renderWorkspace();
+  }
 }
 
 type TimesheetDay = {
@@ -998,6 +1257,25 @@ function downloadTimesheetCsv(): void {
   URL.revokeObjectURL(url);
 }
 
+function uazapiInstanceCard(): string {
+  const instance = state.uazapiInstance;
+  const status = !instance.instance_exists
+    ? pill("Instância não criada", "orange")
+    : instance.connected ? pill("WhatsApp conectado", "green") : pill("WhatsApp desconectado", "orange");
+  return `<section class="card"><div class="card-heading"><div><h2>Instância global de WhatsApp</h2><p>Crie a instância, conecte o WhatsApp e configure o webhook de marcações.</p></div>${status}</div>
+    ${instance.instance_exists ? `<p>Instância: <strong>${escapeHtml(instance.instance_name ?? "gisp-dot-global")}</strong> · Webhook: ${instance.webhook_configured ? pill("Configurado", "green") : pill("Pendente", "orange")}</p>` : `<p>A instância será criada no servidor Uazapi e suas credenciais ficarão criptografadas no Supabase.</p>`}
+    ${instance.connected && instance.phone_number ? `<p>Número conectado: <strong>+${escapeHtml(instance.phone_number)}</strong>${instance.profile_name ? ` · ${escapeHtml(instance.profile_name)}` : ""}</p>` : ""}
+    ${instance.qrcode ? `<div class="whatsapp-qr"><img src="${escapeHtml(instance.qrcode)}" alt="QR code para conectar o WhatsApp"><p>Leia este QR code no WhatsApp em Aparelhos conectados.</p></div>` : ""}
+    ${instance.paircode ? `<div class="alert">Código de pareamento: <strong>${escapeHtml(instance.paircode)}</strong></div>` : ""}
+    <div class="platform-actions">
+      <button class="button primary" type="button" data-action="create-uazapi-instance" ${state.uazapiBusy || !state.platformConfig.token_configured ? "disabled" : ""}>${instance.instance_exists ? "Configurar webhook" : "Criar instância e webhook"}</button>
+      <button class="button" type="button" data-action="connect-uazapi" ${state.uazapiBusy || !instance.instance_exists || instance.connected ? "disabled" : ""}>Gerar QR code</button>
+      <button class="button subtle" type="button" data-action="refresh-uazapi-status" ${state.uazapiBusy || !instance.instance_exists ? "disabled" : ""}>Atualizar status</button>
+    </div>
+    ${!state.platformConfig.token_configured ? `<p class="platform-note">Salve primeiro a URL e o token admintoken da Uazapi. A chave UAZAPI_CONFIG_ENCRYPTION_KEY deve estar configurada nos secrets das Edge Functions.</p>` : ""}
+  </section>`;
+}
+
 function platformWorkspace(): string {
   const companyRows = state.platformCompanies.map((company) => `<tr>
     <td><strong>${escapeHtml(company.company_name)}</strong><small class="table-subtext">${escapeHtml(company.company_id)}</small></td>
@@ -1020,6 +1298,7 @@ function platformWorkspace(): string {
       <div class="platform-form-actions"><small>Salvar um novo token substitui o atual. Configure primeiro a chave de criptografia da Edge Function no Supabase.</small><button class="button primary" type="submit">Salvar configuração Uazapi</button></div>
     </form>
   </section>
+  ${uazapiInstanceCard()}
   <section class="card table-card platform-company-card"><div class="table-heading"><div><h2>Empresas cadastradas</h2><p>${state.platformCompanies.length} empresa(s)</p></div><button class="button" type="button" data-action="refresh-platform">Atualizar</button></div>
     <div class="table-wrap"><table><thead><tr><th>EMPRESA</th><th>VÍNCULOS</th><th>STATUS</th><th>MOTIVO DA SUSPENSÃO</th><th>AÇÃO</th></tr></thead><tbody>${companyRows || `<tr><td colspan="5"><div class="empty-state">Nenhuma empresa cadastrada.</div></td></tr>`}</tbody></table></div>
   </section>
@@ -1027,7 +1306,7 @@ function platformWorkspace(): string {
 }
 
 async function loadPlatformWorkspace(): Promise<void> {
-  if (!supabase || !state.isPlatformSuperadmin) return;
+  if (!supabase || !state.isPlatformSuperadmin || state.platformLoading) return;
   state.platformLoading = true;
   state.feedback = "";
   renderWorkspace();
@@ -1050,10 +1329,113 @@ async function loadPlatformWorkspace(): Promise<void> {
         base_url: configData.base_url ?? "",
         token_configured: Boolean(configData.token_configured),
       };
+      if (state.platformConfig.token_configured) {
+        const { data: instanceData, error: instanceError } = await supabase.functions.invoke("uazapi-admin", {
+          body: { action: "read" },
+        });
+        if (instanceError || instanceData?.error) {
+          console.error("Could not load Uazapi instance status", instanceError);
+          state.feedback = String(instanceData?.message ?? "Não foi possível carregar o estado da instância Uazapi. Publique a Edge Function uazapi-admin.");
+          state.feedbackType = "error";
+        } else {
+          state.uazapiInstance = {
+            ...state.uazapiInstance,
+            ...instanceData,
+            qrcode: "",
+            paircode: "",
+            status: instanceData.connected ? "connected" : "disconnected",
+          };
+        }
+      } else {
+        state.uazapiInstance = {
+          instance_exists: false,
+          instance_name: null,
+          webhook_configured: false,
+          connected: false,
+          phone_number: null,
+          profile_name: "",
+          qrcode: "",
+          paircode: "",
+          status: "disconnected",
+        };
+      }
     }
   }
   state.platformLoading = false;
   renderWorkspace();
+}
+
+async function invokeUazapiAdmin(action: "create-instance" | "connect" | "status" | "setup-webhook"): Promise<Record<string, unknown>> {
+  if (!supabase) throw new Error("Conexão com o Supabase indisponível.");
+  const { data, error } = await supabase.functions.invoke("uazapi-admin", { body: { action } });
+  if (error instanceof FunctionsHttpError) {
+    const details = await error.context.json().catch(() => null) as { message?: string } | null;
+    throw new Error(details?.message || "A Uazapi recusou a operação. Confira as credenciais e a configuração do servidor.");
+  }
+  if (error instanceof FunctionsRelayError) {
+    throw new Error("Não foi possível iniciar a função uazapi-admin. Publique a Edge Function no Supabase.");
+  }
+  if (error instanceof FunctionsFetchError) {
+    throw new Error("Não foi possível conectar à função uazapi-admin.");
+  }
+  if (error) throw error;
+  if (data?.error) throw new Error(data.message || "Não foi possível concluir a operação Uazapi.");
+  return data as Record<string, unknown>;
+}
+
+async function runUazapiAdminAction(action: "create-instance" | "connect" | "status" | "setup-webhook"): Promise<void> {
+  if (state.uazapiBusy || !state.isPlatformSuperadmin) return;
+  state.uazapiBusy = true;
+  state.feedback = "";
+  state.feedbackType = "";
+  renderWorkspace();
+  try {
+    const result = await invokeUazapiAdmin(action);
+    if (action === "connect") {
+      state.uazapiInstance = {
+        ...state.uazapiInstance,
+        qrcode: typeof result.qrcode === "string" ? result.qrcode : "",
+        paircode: typeof result.paircode === "string" ? result.paircode : "",
+        status: "connecting",
+      };
+      state.feedback = state.uazapiInstance.qrcode || state.uazapiInstance.paircode
+        ? "Escaneie o QR code no WhatsApp para conectar a instância."
+        : "A conexão foi iniciada. Atualize o status para verificar o progresso.";
+    } else if (action === "status") {
+      state.uazapiInstance = {
+        ...state.uazapiInstance,
+        connected: result.connected === true,
+        status: typeof result.status === "string" ? result.status : "disconnected",
+        phone_number: typeof result.phone_number === "string" ? result.phone_number : null,
+        profile_name: typeof result.profile_name === "string" ? result.profile_name : "",
+        qrcode: "",
+        paircode: "",
+      };
+      state.feedback = state.uazapiInstance.connected
+        ? "WhatsApp conectado."
+        : "A instância ainda não está conectada.";
+    } else {
+      state.uazapiInstance = {
+        ...state.uazapiInstance,
+        instance_exists: result.instance_exists === true || state.uazapiInstance.instance_exists,
+        instance_name: typeof result.instance_name === "string" ? result.instance_name : state.uazapiInstance.instance_name,
+        webhook_configured: result.webhook_configured === true,
+        qrcode: "",
+        paircode: "",
+      };
+      state.feedback = action === "create-instance"
+        ? "Instância criada/verificada e webhook configurado."
+        : "Webhook configurado.";
+    }
+    state.feedbackType = "success";
+  } catch (error) {
+    console.error(`Uazapi admin action failed (${action})`, error);
+    state.feedback = errorText(error, "Não foi possível concluir a operação Uazapi.");
+    state.feedbackType = "error";
+  } finally {
+    state.uazapiBusy = false;
+    renderWorkspace();
+  }
 }
 
 async function updatePlatformCompanyStatus(companyId: string, nextStatus: "active" | "suspended"): Promise<void> {
@@ -1107,6 +1489,7 @@ function renderWorkspace(): void {
     root.innerHTML = state.platformLoading
       ? loadingView("Carregando administração global...")
       : `<main class="platform-screen">${platformWorkspace()}</main>`;
+    protectAutofill();
     return;
   }
   if (!state.company && state.selectedMembership) {
@@ -1144,6 +1527,7 @@ function renderWorkspace(): void {
     platform: platformWorkspace,
   };
   const content = !isAdmin && state.view !== "overview" && state.view !== "profile" && state.view !== "timesheet"
+    && state.view !== "whatsapp"
     ? employeeOverview()
     : views[state.view]();
   renderShell(content);
@@ -1177,6 +1561,8 @@ async function loadWorkspace(membership: Membership): Promise<void> {
     state.timesheetMemberId = "";
     state.timesheetEvents = [];
     state.timesheetError = "";
+    state.whatsappLinkStatus = null;
+    state.whatsappLinkCode = null;
   }
   renderWorkspace();
   const [companyResult, membersResult, schedulesResult, employeeProfilesResult, compensationResult] = await Promise.all([
@@ -1204,7 +1590,11 @@ async function loadWorkspace(membership: Membership): Promise<void> {
     state.selectedMembership = Object.assign(refreshedMembership, { company: state.company });
   }
   if (!state.members.some((member) => member.id === state.profileMemberId)) {
+    const invalidProfileRoute = routeFromPath(window.location.pathname);
     state.profileMemberId = null;
+    if (invalidProfileRoute.kind === "view" && invalidProfileRoute.profileMemberId) {
+      setBrowserRoute("/profile", true);
+    }
   }
   let photoLoadWarning = false;
   const membersWithPhotos = state.members.filter((member) => member.badge_photo_path);
@@ -1258,9 +1648,23 @@ async function loadWorkspace(membership: Membership): Promise<void> {
   state.feedback = photoLoadWarning ? "Algumas fotos de crachá não puderam ser carregadas. Confira as políticas do Storage no Supabase." : "";
   state.feedbackType = photoLoadWarning ? "error" : "";
   renderWorkspace();
+  if (state.view === "whatsapp") void loadWhatsappLinkStatus();
+  if (state.view === "timesheet") void loadTimesheet();
 }
 
-async function loadAuthenticatedUser(user: User): Promise<void> {
+const authenticatedUserLoads = new Map<string, Promise<void>>();
+
+function loadAuthenticatedUser(user: User): Promise<void> {
+  const activeLoad = authenticatedUserLoads.get(user.id);
+  if (activeLoad) return activeLoad;
+  const load = loadAuthenticatedUserOnce(user).finally(() => {
+    authenticatedUserLoads.delete(user.id);
+  });
+  authenticatedUserLoads.set(user.id, load);
+  return load;
+}
+
+async function loadAuthenticatedUserOnce(user: User): Promise<void> {
   if (!supabase) return;
   if (state.selectedMembership?.user_id !== user.id) {
     state.memberships = [];
@@ -1269,6 +1673,8 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
     state.isPlatformSuperadmin = false;
     state.platformCompanies = [];
     state.platformConfig = { base_url: "", token_configured: false };
+    state.whatsappLinkStatus = null;
+    state.whatsappLinkCode = null;
     state.company = null;
     state.members = [];
     state.employeeProfiles = [];
@@ -1278,6 +1684,10 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
   }
   state.user = user;
   state.needsInitialPassword = Boolean(user.user_metadata?.gisp_password_setup);
+  if (state.needsInitialPassword) {
+    state.resetRequired = true;
+    setBrowserRoute("/reset-password", true);
+  }
   state.loading = true;
   renderWorkspace();
   const { error: activateError } = await supabase.rpc("accept_pending_memberships");
@@ -1294,8 +1704,10 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
     return;
   }
   state.isPlatformSuperadmin = Boolean(superadminData);
-  if (state.isPlatformSuperadmin) state.view = "platform";
-  else if (state.view === "platform") state.view = "overview";
+  if (!state.isPlatformSuperadmin && state.view === "platform") {
+    state.profileMemberId = null;
+    navigateToView("overview", true);
+  }
   const { data, error } = await supabase.from("company_members")
     .select("id,company_id,user_id,full_name,email,role,status,schedule_id,badge_photo_path,created_at")
     .eq("user_id", user.id)
@@ -1322,11 +1734,14 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
     state.employeeCompensation = [];
     state.loading = false;
     if (state.isPlatformSuperadmin) {
-      state.view = "platform";
+      if (state.view !== "overview" && state.view !== "platform") {
+        navigateToView("overview", true);
+      }
       await loadPlatformWorkspace();
       return;
     }
-    state.view = "overview";
+    navigateToView("overview", true);
+    setBrowserRoute("/onboarding", true);
     renderWorkspace();
     return;
   }
@@ -1346,8 +1761,19 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
   const selected = state.memberships.find((item) => item.company_id === state.selectedMembership?.company_id)
     ?? state.memberships[0];
   state.selectedMembership = selected;
+  if (routeFromPath(window.location.pathname).kind === "onboarding") {
+    navigateToView("overview", true);
+  }
+  if (selected.role !== "admin" && !["overview", "profile", "timesheet", "whatsapp"].includes(state.view)) {
+    state.profileMemberId = null;
+    navigateToView("overview", true);
+  }
+  if (selected.role !== "admin" && state.view === "profile" && state.profileMemberId) {
+    state.profileMemberId = null;
+    setBrowserRoute("/profile", true);
+  }
   await loadWorkspace(selected);
-  if (state.isPlatformSuperadmin) await loadPlatformWorkspace();
+  if (state.isPlatformSuperadmin && state.view === "platform") await loadPlatformWorkspace();
 }
 
 async function refreshWorkspace(): Promise<void> {
@@ -1496,7 +1922,8 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
         password: String(values.get("password")),
       });
       if (error) throw error;
-      state.feedback = "Login realizado.";
+      setBrowserRoute(loginRedirectPath(), true);
+      applyLocationToState();
       return;
     }
     if (formType === "signup") {
@@ -1505,13 +1932,15 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
         password: String(values.get("password")),
         options: {
           data: { full_name: String(values.get("full_name")).trim() },
-          emailRedirectTo: window.location.origin,
+          emailRedirectTo: `${window.location.origin}/dashboard`,
         },
       });
       if (error) throw error;
       if (data.session) {
         state.session = data.session;
         state.user = data.user;
+        setBrowserRoute("/dashboard", true);
+        applyLocationToState();
         await loadAuthenticatedUser(data.user!);
       } else {
         feedback("Conta criada. Confirme o endereço de e-mail e depois entre para configurar a empresa.");
@@ -1520,7 +1949,7 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
     }
     if (formType === "forgot") {
       const { error } = await supabase.auth.resetPasswordForEmail(String(values.get("email")), {
-        redirectTo: window.location.origin,
+        redirectTo: `${window.location.origin}/reset-password`,
       });
       if (error) throw error;
       feedback("Se o e-mail estiver cadastrado, você receberá um link de recuperação.");
@@ -1536,6 +1965,8 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       state.needsInitialPassword = false;
       state.user = data.user;
       state.authView = "login";
+      setBrowserRoute("/dashboard", true);
+      applyLocationToState();
       await loadAuthenticatedUser(state.user!);
       feedback("Senha atualizada com sucesso.");
       return;
@@ -1603,7 +2034,26 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       }
       if (error) throw error;
       if (data?.error) throw new Error(data.message || "Não foi possível salvar a configuração Uazapi.");
-      await loadPlatformWorkspace();
+      if (data?.saved !== true || typeof data.base_url !== "string" || data.token_configured !== true) {
+        throw new Error("O servidor não confirmou o salvamento da configuração Uazapi.");
+      }
+      state.platformConfig = {
+        base_url: data.base_url,
+        token_configured: data.token_configured,
+      };
+      if (data.instance_reset === true) {
+        state.uazapiInstance = {
+          instance_exists: false,
+          instance_name: null,
+          webhook_configured: false,
+          connected: false,
+          phone_number: null,
+          profile_name: "",
+          qrcode: "",
+          paircode: "",
+          status: "disconnected",
+        };
+      }
       state.feedback = "Configuração Uazapi salva com segurança.";
       state.feedbackType = "success";
       renderWorkspace();
@@ -1622,7 +2072,7 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
         working_days: workingDays,
       });
       if (error) throw error;
-      state.view = "schedules";
+      navigateToView("schedules");
       await refreshWorkspace();
       feedback("Jornada cadastrada.");
     }
@@ -1752,6 +2202,64 @@ function showToast(message: string): void {
   toastTimer = window.setTimeout(() => toast.classList.remove("show"), 2800);
 }
 
+function loadCurrentViewData(): void {
+  if (state.view === "timesheet") void loadTimesheet();
+  if (state.view === "whatsapp") void loadWhatsappLinkStatus();
+  if (state.view === "platform") void loadPlatformWorkspace();
+}
+
+function handleBrowserNavigation(): void {
+  let route = applyLocationToState();
+  if (!state.session) {
+    if (route.kind === "view" || route.kind === "onboarding") {
+      const requestedPath = `${window.location.pathname}${window.location.search}`;
+      setBrowserRoute(`/login?next=${encodeURIComponent(requestedPath)}`, true);
+      state.authView = "login";
+    } else if (route.kind === "auth" && route.view === "reset-password") {
+      setBrowserRoute("/forgot-password", true);
+      state.authView = "forgot";
+    }
+    renderAuth();
+    return;
+  }
+  if (route.kind === "auth") {
+    if (route.view === "reset-password") {
+      state.resetRequired = true;
+      renderPasswordReset();
+      return;
+    }
+    setBrowserRoute(loginRedirectPath(), true);
+    route = applyLocationToState();
+  } else if (route.kind === "root") {
+    setBrowserRoute("/dashboard", true);
+    route = applyLocationToState();
+  }
+  if (route.kind === "onboarding" && state.memberships.length) {
+    navigateToView("overview", true);
+    route = routeFromPath(window.location.pathname);
+  }
+  if (
+    route.kind === "view"
+    && state.selectedMembership?.role !== "admin"
+    && !["overview", "profile", "timesheet", "whatsapp"].includes(route.view)
+  ) {
+    state.profileMemberId = null;
+    navigateToView("overview", true);
+    route = routeFromPath(window.location.pathname);
+  }
+  if (route.kind === "view" && route.view === "profile" && route.profileMemberId
+    && state.selectedMembership?.role !== "admin") {
+    state.profileMemberId = null;
+    setBrowserRoute("/profile", true);
+    route = routeFromPath(window.location.pathname);
+  }
+  if (route.kind === "view" && route.view === "platform" && !state.isPlatformSuperadmin) {
+    navigateToView("overview", true);
+  }
+  render();
+  if (!state.loading) loadCurrentViewData();
+}
+
 root.addEventListener("submit", (event) => {
   const form = (event.target as HTMLElement).closest<HTMLFormElement>("form[data-form]");
   if (!form) return;
@@ -1769,7 +2277,7 @@ root.addEventListener("click", (event) => {
   const memberProfileId = target.closest<HTMLElement>("[data-member-profile]")?.dataset.memberProfile;
   if (memberProfileId && state.selectedMembership?.role === "admin") {
     state.profileMemberId = memberProfileId;
-    state.view = "profile";
+    navigateToView("profile");
     state.menuOpen = false;
     clearFeedback();
     renderWorkspace();
@@ -1788,9 +2296,14 @@ root.addEventListener("click", (event) => {
     state.selectedMembership?.role === "admin"
     || viewButton.dataset.view === "profile"
     || viewButton.dataset.view === "timesheet"
+    || viewButton.dataset.view === "whatsapp"
     || (viewButton.dataset.view === "platform" && state.isPlatformSuperadmin)
   )) {
-    state.view = viewButton.dataset.view as View;
+    const nextView = viewButton.dataset.view as View;
+    if (nextView === "profile" && state.selectedMembership?.role === "admin") {
+      state.profileMemberId = null;
+    }
+    navigateToView(nextView);
     if (state.view === "profile" && state.selectedMembership?.role === "admin") {
       state.profileMemberId = null;
     }
@@ -1801,12 +2314,14 @@ root.addEventListener("click", (event) => {
     clearFeedback();
     renderWorkspace();
     if (state.view === "timesheet") void loadTimesheet();
+    if (state.view === "whatsapp") void loadWhatsappLinkStatus();
     if (state.view === "platform") void loadPlatformWorkspace();
     return;
   }
   const authButton = target.closest<HTMLElement>("[data-auth-view]");
   if (authButton) {
     state.authView = authButton.dataset.authView as AppState["authView"];
+    setBrowserRoute(`/${state.authView === "forgot" ? "forgot-password" : state.authView}`, false);
     clearFeedback();
     renderAuth();
     return;
@@ -1835,8 +2350,20 @@ root.addEventListener("click", (event) => {
     document.querySelector<HTMLInputElement>("#invite-name")?.focus({ preventScroll: true });
   } else if (action === "refresh-platform" && state.isPlatformSuperadmin) {
     void loadPlatformWorkspace();
+  } else if (action === "create-uazapi-instance" && state.isPlatformSuperadmin) {
+    void runUazapiAdminAction("create-instance");
+  } else if (action === "connect-uazapi" && state.isPlatformSuperadmin) {
+    void runUazapiAdminAction("connect");
+  } else if (action === "refresh-uazapi-status" && state.isPlatformSuperadmin) {
+    void runUazapiAdminAction("status");
+  } else if (action === "refresh-whatsapp-link") {
+    void loadWhatsappLinkStatus();
+  } else if (action === "create-whatsapp-link") {
+    void createWhatsappLinkCode();
+  } else if (action === "revoke-whatsapp-link") {
+    void revokeWhatsappLink();
   } else if (action === "back-to-company" && state.selectedMembership) {
-    state.view = "overview";
+    navigateToView("overview");
     clearFeedback();
     renderWorkspace();
   } else if (action === "print-timesheet") {
@@ -1888,6 +2415,8 @@ root.addEventListener("change", (event) => {
   }
 });
 
+window.addEventListener("popstate", handleBrowserNavigation);
+
 function updateClock(): void {
   const clock = root.querySelector<HTMLElement>("#clock-live");
   if (clock && state.company) clock.textContent = timeLabel(new Date(), state.company.timezone);
@@ -1899,21 +2428,30 @@ async function start(): Promise<void> {
     renderConfigError();
     return;
   }
+  applyLocationToState();
   root.innerHTML = loadingView("Conectando ao GISP Dot...");
   supabase.auth.onAuthStateChange((event, session) => {
+    if (event === "INITIAL_SESSION") return;
     window.setTimeout(() => {
+      const previousUserId = state.user?.id;
       state.session = session;
       state.user = session?.user ?? null;
       if (event === "PASSWORD_RECOVERY" && session) {
         state.resetRequired = true;
+        state.needsInitialPassword = false;
+        setBrowserRoute("/reset-password", true);
         state.loading = false;
         render();
         return;
       }
       if (session) {
-        state.resetRequired = false;
+        const route = routeFromPath(window.location.pathname);
+        if (route.kind === "auth" && route.view !== "reset-password") {
+          setBrowserRoute(loginRedirectPath(), true);
+          applyLocationToState();
+        }
         state.needsInitialPassword = Boolean(session.user.user_metadata?.gisp_password_setup);
-        if (state.user?.id !== state.selectedMembership?.user_id || event === "SIGNED_IN") {
+        if (previousUserId !== session.user.id) {
           void loadAuthenticatedUser(session.user);
         }
       } else {
@@ -1929,6 +2467,12 @@ async function start(): Promise<void> {
         state.employeeCompensation = [];
         state.schedules = [];
         state.events = [];
+        state.isPlatformSuperadmin = false;
+        state.platformCompanies = [];
+        state.platformConfig = { base_url: "", token_configured: false };
+        state.view = "overview";
+        state.authView = "login";
+        setBrowserRoute("/login", true);
         renderAuth();
       }
     }, 0);
@@ -1943,11 +2487,36 @@ async function start(): Promise<void> {
   state.session = data.session;
   state.user = data.session?.user ?? null;
   state.needsInitialPassword = Boolean(data.session?.user.user_metadata?.gisp_password_setup);
+  let route = applyLocationToState();
   if (!state.session) {
     state.loading = false;
+    if (route.kind === "view" || route.kind === "onboarding") {
+      const requestedPath = `${window.location.pathname}${window.location.search}`;
+      setBrowserRoute(`/login?next=${encodeURIComponent(requestedPath)}`, true);
+      state.authView = "login";
+    } else if (route.kind === "root") {
+      setBrowserRoute("/login", true);
+      state.authView = "login";
+    } else if (route.kind === "auth" && route.view === "reset-password") {
+      setBrowserRoute("/forgot-password", true);
+      state.authView = "forgot";
+    }
     renderAuth();
-  } else if (!state.resetRequired) {
-    await loadAuthenticatedUser(state.session.user);
+  } else {
+    if (route.kind === "root" || (route.kind === "auth" && route.view !== "reset-password")) {
+      setBrowserRoute(route.kind === "auth" ? loginRedirectPath() : "/dashboard", true);
+      route = applyLocationToState();
+    }
+    if (route.kind === "auth" && route.view === "reset-password") {
+      state.resetRequired = true;
+      renderPasswordReset();
+    } else if (!state.resetRequired && !state.needsInitialPassword) {
+      await loadAuthenticatedUser(state.session.user);
+    } else {
+      state.resetRequired = true;
+      setBrowserRoute("/reset-password", true);
+      renderPasswordReset();
+    }
   }
   if (state.resetRequired) renderPasswordReset();
   window.setInterval(updateClock, 1000);

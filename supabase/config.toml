@@ -22,3 +22,9 @@ verify_jwt = true
 
 [functions.platform-config]
 verify_jwt = true
+
+[functions.uazapi-admin]
+verify_jwt = true
+
+[functions.uazapi-webhook]
+verify_jwt = false

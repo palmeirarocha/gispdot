@@ -21,9 +21,11 @@ Use `--remote` para aplicar as migrações ao projeto Supabase vinculado. Sem es
 
 Abra o endereço local mostrado pelo Vite. Nunca use uma chave `service_role` ou `sb_secret_*` em variáveis `VITE_*` ou no navegador.
 
+As telas têm rotas próprias: `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/dashboard`, `/employees`, `/schedules`, `/reports`, `/timesheet`, `/whatsapp`, `/profile` e `/platform`; a ficha de um colaborador usa `/employees/<id>`. A primeira tela após autenticação é `/dashboard`; a administração global fica em `/platform` (e também é mostrada no dashboard de superadmins sem vínculo com empresa). Essas rotas suportam acesso direto e atualização do navegador.
+
 ## Configuração do Supabase
 
-- Habilite autenticação por e-mail e defina os URLs de redirecionamento para o endereço local e o domínio publicado.
+- Habilite autenticação por e-mail e permita os URLs de redirecionamento locais e publicados, incluindo `/dashboard` e `/reset-password` (ou uma regra como `https://SEU_DOMINIO/**`).
 - A primeira conta cria a empresa e recebe o perfil de administradora.
 - Para colocar os e-mails em português, abra **Authentication → Email Templates** no Dashboard e atualize:
   - **Invite user**: assunto `Convite para o GISP Dot`; conteúdo de `supabase/templates/invite.html`.
@@ -87,9 +89,17 @@ Publique a Edge Function que salva a configuração global:
 
 ```sh
 npx supabase functions deploy platform-config
+npx supabase functions deploy uazapi-admin
+npx supabase functions deploy uazapi-webhook
 ```
 
-Antes de salvar o token pela tela **Administração global**, gere uma chave de criptografia e cadastre-a em **Supabase → Edge Functions → Secrets** como `UAZAPI_CONFIG_ENCRYPTION_KEY` (chave Base64 de 32 bytes). Por exemplo, gere o valor localmente com `openssl rand -base64 32`; não o adicione ao Git, às variáveis `VITE_*` ou ao Cloudflare Pages. Configure também `GISP_DOT_APP_URL` e, se necessário, `GISP_DOT_ALLOWED_ORIGINS` para permitir a origem do site. A interface aceita a URL HTTPS e o token global administrativo (`admintoken`); o token é gravado criptografado com AES-GCM, nunca devolvido ao navegador. Se trocar a chave de criptografia, informe novamente o token na configuração antes de descartar a chave anterior.
+Antes de salvar o token pela tela **Administração global**, gere uma chave de criptografia e cadastre-a em **Supabase → Edge Functions → Secrets** como `UAZAPI_CONFIG_ENCRYPTION_KEY` (chave Base64 de 32 bytes). Por exemplo, gere o valor localmente com `openssl rand -base64 32`; não o adicione ao Git, às variáveis `VITE_*` ou ao Cloudflare Pages. Configure também `GISP_DOT_APP_URL` e, se necessário, `GISP_DOT_ALLOWED_ORIGINS` para permitir a origem do site. A interface aceita a URL HTTPS e o token global administrativo (`admintoken`); o token é gravado criptografado com AES-GCM, nunca devolvido ao navegador. Se trocar a chave de criptografia, informe novamente o token na configuração e use **Criar/configurar instância** para recriptografar o token da instância antes de descartar a chave anterior.
+
+Depois de salvar URL/token, crie a instância global na mesma tela, leia o QR code com **Aparelhos conectados** no WhatsApp e atualize o status até confirmar a conexão. A criação também configura o webhook da instância para receber mensagens; o endpoint público valida o token da instância e ignora mensagens enviadas pelo próprio bot e mensagens de grupo. A chave de criptografia protege tanto o token administrativo como o token da instância.
+
+Cada colaborador deve abrir **Ponto via WhatsApp** já autenticado no GISP Dot, gerar um código e enviar `VINCULAR <código>` do número que deseja associar ao número do WhatsApp conectado ao GISP Dot. O código vence em 10 minutos e só pode ser usado uma vez. O colaborador pode desvincular o número pelo próprio painel; um mesmo número não pode ficar associado a dois acessos.
+
+Com o número vinculado, o bot aceita `ENTRADA`, `INTERVALO`, `RETORNO`, `SAÍDA` e `AJUDA` (também aceita comandos sem acento). O banco valida a sequência, a associação ativa e o estado da empresa; mensagens repetidas do webhook não duplicam marcações. O WhatsApp não coleta localização GPS. Essa integração exige uma conta/instância Uazapi ativa e conectada; confira **Edge Functions → Logs** se a criação ou entrega do webhook falhar.
 
 Superadmins podem suspender ou reativar empresas. A suspensão bloqueia o registro de ponto, o acesso operacional e novos convites; motivo e alteração ficam registrados para auditoria. Para reativar, use novamente a tela global.
 
@@ -117,8 +127,9 @@ Use a URL e a chave publicável do projeto Supabase. Depois de criar o endereço
 - Entrada, início/retorno de intervalo e saída validados no servidor. Os eventos de ponto são somente de inclusão e não podem ser alterados ou apagados pela aplicação.
 - Geolocalização opcional capturada somente após a ação explícita de registrar ponto; coordenadas e precisão aproximada ficam vinculadas ao evento. Se a pessoa negar a permissão ou o GPS falhar, o ponto é salvo sem coordenadas e esse resultado fica registrado.
 - Convites de colaboradores por e-mail via Edge Function.
+- Registro de ponto via WhatsApp/Uazapi após configurar a instância global e vincular o número individual.
 - Visão administrativa e individual calculadas a partir dos dados reais, com tema claro/escuro.
 
 As coordenadas são uma referência fornecida pelo navegador e podem ser imprecisas ou falsificadas; não são prova antifraude nem rastreamento contínuo. A pessoa precisa permitir geolocalização no navegador e o site deve estar em HTTPS (localhost também é aceito para desenvolvimento). O mapa abre externamente no OpenStreetMap.
 
-O registro de ponto via WhatsApp/Uazapi ainda não está ativado; a configuração global de URL e token é apenas a preparação administrativa, ainda faltam o fluxo de instância, o webhook e a associação segura dos números aos colaboradores. Ajustes auditáveis de ponto, regras completas de banco de horas e relatórios legais também não estão implementados. Defina acesso e retenção dos dados de localização e valide requisitos trabalhistas e de LGPD antes de usar para controle oficial de jornada.
+A integração WhatsApp/Uazapi registra eventos de ponto com a origem identificada e sem geolocalização. Ajustes auditáveis de ponto, regras completas de banco de horas e relatórios legais também não estão implementados. Defina acesso e retenção dos dados pessoais e valide requisitos trabalhistas e de LGPD antes de usar para controle oficial de jornada.

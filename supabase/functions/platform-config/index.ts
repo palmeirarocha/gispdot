@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { encryptSecret } from "../_shared/encryption.ts";
 
 type Action = "read" | "save";
 
@@ -13,27 +14,6 @@ function jsonResponse(body: unknown, status: number, origin: string): Response {
       "Content-Type": "application/json",
     },
   });
-}
-
-function encodeBase64(value: Uint8Array): string {
-  let binary = "";
-  for (const byte of value) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
-async function encryptToken(value: string): Promise<{ ciphertext: string; iv: string }> {
-  const encodedKey = Deno.env.get("UAZAPI_CONFIG_ENCRYPTION_KEY");
-  if (!encodedKey) throw new Error("encryption_key_missing");
-  const keyBytes = Uint8Array.from(atob(encodedKey), (character) => character.charCodeAt(0));
-  if (keyBytes.length !== 32) throw new Error("encryption_key_invalid");
-  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt"]);
-  const ivBytes = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertextBytes = new Uint8Array(await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: ivBytes },
-    key,
-    new TextEncoder().encode(value),
-  ));
-  return { ciphertext: encodeBase64(ciphertextBytes), iv: encodeBase64(ivBytes) };
 }
 
 Deno.serve(async (request) => {
@@ -159,6 +139,7 @@ Deno.serve(async (request) => {
   } catch {
     return jsonResponse({ error: "invalid_base_url", message: "Informe uma URL HTTPS válida do servidor Uazapi, sem usuário, senha ou parâmetros." }, 400, corsOrigin);
   }
+  const baseUrlChanged = currentConfig?.base_url !== baseUrl;
   const adminToken = typeof input.admin_token === "string" ? input.admin_token.trim() : "";
   if (adminToken.length > 4096) {
     return jsonResponse({ error: "invalid_admin_token", message: "O token informado excede o tamanho permitido." }, 400, corsOrigin);
@@ -170,7 +151,7 @@ Deno.serve(async (request) => {
   if (adminToken) {
     let encrypted: { ciphertext: string; iv: string };
     try {
-      encrypted = await encryptToken(adminToken);
+      encrypted = await encryptSecret(adminToken);
     } catch (error) {
       console.error("Could not encrypt Uazapi global token", error instanceof Error ? error.message : "unknown_error");
       return jsonResponse({
@@ -185,6 +166,15 @@ Deno.serve(async (request) => {
       token_iv: encrypted.iv,
       updated_by: userData.user.id,
       updated_at: new Date().toISOString(),
+      ...(baseUrlChanged ? {
+        whatsapp_instance_id: null,
+        whatsapp_instance_name: null,
+        whatsapp_instance_token_ciphertext: null,
+        whatsapp_instance_token_iv: null,
+        whatsapp_instance_phone: null,
+        whatsapp_instance_connected: false,
+        whatsapp_webhook_configured_at: null,
+      } : {}),
     });
     if (saveError) {
       console.error("Could not save encrypted Uazapi global token", saveError.code);
@@ -192,7 +182,20 @@ Deno.serve(async (request) => {
     }
   } else {
     const { error: updateError } = await adminClient.from("platform_integrations")
-      .update({ base_url: baseUrl, updated_by: userData.user.id, updated_at: new Date().toISOString() })
+      .update({
+        base_url: baseUrl,
+        updated_by: userData.user.id,
+        updated_at: new Date().toISOString(),
+        ...(baseUrlChanged ? {
+          whatsapp_instance_id: null,
+          whatsapp_instance_name: null,
+          whatsapp_instance_token_ciphertext: null,
+          whatsapp_instance_token_iv: null,
+          whatsapp_instance_phone: null,
+          whatsapp_instance_connected: false,
+          whatsapp_webhook_configured_at: null,
+        } : {}),
+      })
       .eq("integration_key", "uazapi");
     if (updateError) {
       console.error("Could not update Uazapi base URL", updateError.code);
@@ -200,5 +203,10 @@ Deno.serve(async (request) => {
     }
   }
 
-  return jsonResponse({ saved: true, base_url: baseUrl, token_configured: true }, 200, corsOrigin);
+  return jsonResponse({
+    saved: true,
+    base_url: baseUrl,
+    token_configured: true,
+    instance_reset: baseUrlChanged,
+  }, 200, corsOrigin);
 });
