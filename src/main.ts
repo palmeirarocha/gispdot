@@ -182,35 +182,62 @@ if (!app) throw new Error("App root element is missing");
 const root = app;
 
 const viewPaths: Record<View, string> = {
-  overview: "/dashboard",
-  team: "/employees",
-  schedules: "/schedules",
-  reports: "/reports",
-  whatsapp: "/whatsapp",
-  profile: "/profile",
-  timesheet: "/timesheet",
-  platform: "/platform",
+  overview: "/painel",
+  team: "/colaboradores",
+  schedules: "/jornadas",
+  reports: "/relatorios",
+  whatsapp: "/ponto-whatsapp",
+  profile: "/perfil",
+  timesheet: "/espelho-de-ponto",
+  platform: "/admin-global",
+};
+
+const legacyPathAliases: Record<string, string> = {
+  "/login": "/entrar",
+  "/signup": "/cadastro",
+  "/forgot-password": "/recuperar-senha",
+  "/reset-password": "/redefinir-senha",
+  "/onboarding": "/criar-empresa",
+  "/dashboard": "/painel",
+  "/company-dashboard": "/painel-empresa",
+  "/employees": "/colaboradores",
+  "/team": "/colaboradores",
+  "/schedules": "/jornadas",
+  "/reports": "/relatorios",
+  "/whatsapp": "/ponto-whatsapp",
+  "/profile": "/perfil",
+  "/timesheet": "/espelho-de-ponto",
+  "/platform": "/admin-global",
 };
 
 function routeFromPath(pathname: string): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/login") return { kind: "auth", view: "login" };
+  if (path === "/entrar" || path === "/login") return { kind: "auth", view: "login" };
   if (path === "/signup" || path === "/cadastro") return { kind: "auth", view: "signup" };
-  if (path === "/forgot-password") return { kind: "auth", view: "forgot" };
-  if (path === "/reset-password") return { kind: "auth", view: "reset-password" };
-  if (path === "/onboarding") return { kind: "onboarding" };
-  const profileMatch = path.match(/^\/(?:employees|team)\/([0-9a-f-]{36})$/i);
+  if (path === "/recuperar-senha" || path === "/forgot-password") return { kind: "auth", view: "forgot" };
+  if (path === "/redefinir-senha" || path === "/reset-password") return { kind: "auth", view: "reset-password" };
+  if (path === "/criar-empresa" || path === "/onboarding") return { kind: "onboarding" };
+  const profileMatch = path.match(/^\/(?:colaboradores|employees|team)\/([0-9a-f-]{36})$/i);
   if (profileMatch) return { kind: "view", view: "profile", profileMemberId: profileMatch[1] };
   const routes: Record<string, View> = {
+    "/painel": "overview",
     "/dashboard": "overview",
+    "/painel-empresa": "overview",
     "/company-dashboard": "overview",
+    "/colaboradores": "team",
     "/employees": "team",
     "/team": "team",
+    "/jornadas": "schedules",
     "/schedules": "schedules",
+    "/relatorios": "reports",
     "/reports": "reports",
+    "/ponto-whatsapp": "whatsapp",
     "/whatsapp": "whatsapp",
+    "/perfil": "profile",
     "/profile": "profile",
+    "/espelho-de-ponto": "timesheet",
     "/timesheet": "timesheet",
+    "/admin-global": "platform",
     "/platform": "platform",
   };
   return routes[path] ? { kind: "view", view: routes[path] } : { kind: "root" };
@@ -218,9 +245,21 @@ function routeFromPath(pathname: string): Route {
 
 function routePathForView(view: View): string {
   if (view === "profile" && state.profileMemberId) {
-    return `/employees/${encodeURIComponent(state.profileMemberId)}`;
+    return `/colaboradores/${encodeURIComponent(state.profileMemberId)}`;
   }
   return viewPaths[view];
+}
+
+function canonicalizeLegacyPath(route: Route): void {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  const profileMatch = route.kind === "view" && route.view === "profile"
+    ? path.match(/^\/(?:employees|team)\/([0-9a-f-]{36})$/i)
+    : null;
+  const canonicalPath = legacyPathAliases[path]
+    ?? (profileMatch ? `/colaboradores/${encodeURIComponent(profileMatch[1])}` : null);
+  if (canonicalPath) {
+    setBrowserRoute(`${canonicalPath}${window.location.search}${window.location.hash}`, true);
+  }
 }
 
 function setBrowserRoute(path: string, replace = false): void {
@@ -254,14 +293,22 @@ function applyLocationToState(): Route {
 
 function loginRedirectPath(): string {
   const candidate = new URLSearchParams(window.location.search).get("next");
-  if (!candidate || !candidate.startsWith("/") || candidate.startsWith("//")) return "/dashboard";
-  const route = routeFromPath(new URL(candidate, window.location.origin).pathname);
-  return route.kind === "view" || route.kind === "onboarding" ? candidate : "/dashboard";
+  if (!candidate || !candidate.startsWith("/") || candidate.startsWith("//")) return "/painel";
+  const target = new URL(candidate, window.location.origin);
+  const targetPath = target.pathname.replace(/\/+$/, "") || "/";
+  const route = routeFromPath(targetPath);
+  if (route.kind !== "view" && route.kind !== "onboarding") return "/painel";
+  const path = legacyPathAliases[targetPath]
+    ?? (route.kind === "view" && route.view === "profile" && route.profileMemberId
+      ? `/colaboradores/${encodeURIComponent(route.profileMemberId)}`
+      : targetPath);
+  return `${path}${target.search}${target.hash}`;
 }
 
 function isPlatformDashboard(): boolean {
   return state.isPlatformSuperadmin
-    && (state.view === "platform" || !state.selectedMembership || window.location.pathname === "/dashboard");
+    && (state.view === "platform" || !state.selectedMembership
+      || ["/painel", "/dashboard"].includes(window.location.pathname));
 }
 
 function protectAutofill(): void {
@@ -487,7 +534,7 @@ function renderAuth(): void {
     <div class="auth-foot">${forgot
       ? `<button type="button" data-auth-view="login">Voltar para o login</button>`
       : signup
-        ? `Já tem uma conta? <a href="/login">Entrar</a>`
+        ? `Já tem uma conta? <a href="/entrar">Entrar</a>`
         : `<a href="/cadastro">Criar conta</a> · <button type="button" data-auth-view="forgot">Esqueci minha senha</button>`}</div>
   </section></main>`;
   protectAutofill();
@@ -1599,7 +1646,7 @@ async function loadWorkspace(membership: Membership): Promise<void> {
     const invalidProfileRoute = routeFromPath(window.location.pathname);
     state.profileMemberId = null;
     if (invalidProfileRoute.kind === "view" && invalidProfileRoute.profileMemberId) {
-      setBrowserRoute("/profile", true);
+      setBrowserRoute("/perfil", true);
     }
   }
   let photoLoadWarning = false;
@@ -1692,7 +1739,7 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
   state.needsInitialPassword = Boolean(user.user_metadata?.gisp_password_setup);
   if (state.needsInitialPassword) {
     state.resetRequired = true;
-    setBrowserRoute("/reset-password", true);
+    setBrowserRoute("/redefinir-senha", true);
   }
   state.loading = true;
   renderWorkspace();
@@ -1747,7 +1794,7 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
       return;
     }
     navigateToView("overview", true);
-    setBrowserRoute("/onboarding", true);
+    setBrowserRoute("/criar-empresa", true);
     renderWorkspace();
     return;
   }
@@ -1776,7 +1823,7 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
   }
   if (selected.role !== "admin" && state.view === "profile" && state.profileMemberId) {
     state.profileMemberId = null;
-    setBrowserRoute("/profile", true);
+    setBrowserRoute("/perfil", true);
   }
   await loadWorkspace(selected);
   if (isPlatformDashboard()) await loadPlatformWorkspace();
@@ -1938,14 +1985,14 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
         password: String(values.get("password")),
         options: {
           data: { full_name: String(values.get("full_name")).trim() },
-          emailRedirectTo: `${window.location.origin}/dashboard`,
+          emailRedirectTo: `${window.location.origin}/painel`,
         },
       });
       if (error) throw error;
       if (data.session) {
         state.session = data.session;
         state.user = data.user;
-        setBrowserRoute("/dashboard", true);
+        setBrowserRoute("/painel", true);
         applyLocationToState();
         await loadAuthenticatedUser(data.user!);
       } else {
@@ -1955,7 +2002,7 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
     }
     if (formType === "forgot") {
       const { error } = await supabase.auth.resetPasswordForEmail(String(values.get("email")), {
-        redirectTo: `${window.location.origin}/reset-password`,
+        redirectTo: `${window.location.origin}/redefinir-senha`,
       });
       if (error) throw error;
       feedback("Se o e-mail estiver cadastrado, você receberá um link de recuperação.");
@@ -1971,7 +2018,7 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       state.needsInitialPassword = false;
       state.user = data.user;
       state.authView = "login";
-      setBrowserRoute("/dashboard", true);
+      setBrowserRoute("/painel", true);
       applyLocationToState();
       await loadAuthenticatedUser(state.user!);
       feedback("Senha atualizada com sucesso.");
@@ -2216,13 +2263,14 @@ function loadCurrentViewData(): void {
 
 function handleBrowserNavigation(): void {
   let route = applyLocationToState();
+  canonicalizeLegacyPath(route);
   if (!state.session) {
     if (route.kind === "view" || route.kind === "onboarding") {
       const requestedPath = `${window.location.pathname}${window.location.search}`;
-      setBrowserRoute(`/login?next=${encodeURIComponent(requestedPath)}`, true);
+      setBrowserRoute(`/entrar?next=${encodeURIComponent(requestedPath)}`, true);
       state.authView = "login";
     } else if (route.kind === "auth" && route.view === "reset-password") {
-      setBrowserRoute("/forgot-password", true);
+      setBrowserRoute("/recuperar-senha", true);
       state.authView = "forgot";
     }
     renderAuth();
@@ -2237,7 +2285,7 @@ function handleBrowserNavigation(): void {
     setBrowserRoute(loginRedirectPath(), true);
     route = applyLocationToState();
   } else if (route.kind === "root") {
-    setBrowserRoute("/dashboard", true);
+    setBrowserRoute("/painel", true);
     route = applyLocationToState();
   }
   if (route.kind === "onboarding" && state.memberships.length) {
@@ -2256,7 +2304,7 @@ function handleBrowserNavigation(): void {
   if (route.kind === "view" && route.view === "profile" && route.profileMemberId
     && state.selectedMembership?.role !== "admin") {
     state.profileMemberId = null;
-    setBrowserRoute("/profile", true);
+    setBrowserRoute("/perfil", true);
     route = routeFromPath(window.location.pathname);
   }
   if (route.kind === "view" && route.view === "platform" && !state.isPlatformSuperadmin) {
@@ -2327,7 +2375,7 @@ root.addEventListener("click", (event) => {
   const authButton = target.closest<HTMLElement>("[data-auth-view]");
   if (authButton) {
     state.authView = authButton.dataset.authView as AppState["authView"];
-    setBrowserRoute(`/${state.authView === "forgot" ? "forgot-password" : state.authView === "signup" ? "cadastro" : "login"}`, false);
+    setBrowserRoute(`/${state.authView === "forgot" ? "recuperar-senha" : state.authView === "signup" ? "cadastro" : "entrar"}`, false);
     clearFeedback();
     renderAuth();
     return;
@@ -2370,7 +2418,7 @@ root.addEventListener("click", (event) => {
     void revokeWhatsappLink();
   } else if (action === "back-to-company" && state.selectedMembership) {
     state.view = "overview";
-    setBrowserRoute("/company-dashboard");
+    setBrowserRoute("/painel-empresa");
     clearFeedback();
     renderWorkspace();
   } else if (action === "print-timesheet") {
@@ -2446,7 +2494,7 @@ async function start(): Promise<void> {
       if (event === "PASSWORD_RECOVERY" && session) {
         state.resetRequired = true;
         state.needsInitialPassword = false;
-        setBrowserRoute("/reset-password", true);
+        setBrowserRoute("/redefinir-senha", true);
         state.loading = false;
         render();
         return;
@@ -2479,7 +2527,7 @@ async function start(): Promise<void> {
         state.platformConfig = { base_url: "", token_configured: false };
         state.view = "overview";
         state.authView = "login";
-        setBrowserRoute("/login", true);
+        setBrowserRoute("/entrar", true);
         renderAuth();
       }
     }, 0);
@@ -2495,23 +2543,24 @@ async function start(): Promise<void> {
   state.user = data.session?.user ?? null;
   state.needsInitialPassword = Boolean(data.session?.user.user_metadata?.gisp_password_setup);
   let route = applyLocationToState();
+  canonicalizeLegacyPath(route);
   if (!state.session) {
     state.loading = false;
     if (route.kind === "view" || route.kind === "onboarding") {
       const requestedPath = `${window.location.pathname}${window.location.search}`;
-      setBrowserRoute(`/login?next=${encodeURIComponent(requestedPath)}`, true);
+      setBrowserRoute(`/entrar?next=${encodeURIComponent(requestedPath)}`, true);
       state.authView = "login";
     } else if (route.kind === "root") {
-      setBrowserRoute("/login", true);
+      setBrowserRoute("/entrar", true);
       state.authView = "login";
     } else if (route.kind === "auth" && route.view === "reset-password") {
-      setBrowserRoute("/forgot-password", true);
+      setBrowserRoute("/recuperar-senha", true);
       state.authView = "forgot";
     }
     renderAuth();
   } else {
     if (route.kind === "root" || (route.kind === "auth" && route.view !== "reset-password")) {
-      setBrowserRoute(route.kind === "auth" ? loginRedirectPath() : "/dashboard", true);
+      setBrowserRoute(route.kind === "auth" ? loginRedirectPath() : "/painel", true);
       route = applyLocationToState();
     }
     if (route.kind === "auth" && route.view === "reset-password") {
@@ -2521,7 +2570,7 @@ async function start(): Promise<void> {
       await loadAuthenticatedUser(state.session.user);
     } else {
       state.resetRequired = true;
-      setBrowserRoute("/reset-password", true);
+      setBrowserRoute("/redefinir-senha", true);
       renderPasswordReset();
     }
   }

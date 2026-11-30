@@ -21,11 +21,11 @@ Use `--remote` para aplicar as migrações ao projeto Supabase vinculado. Sem es
 
 Abra o endereço local mostrado pelo Vite. Nunca use uma chave `service_role` ou `sb_secret_*` em variáveis `VITE_*` ou no navegador.
 
-As telas têm rotas próprias: `/login`, `/cadastro` (alias `/signup`), `/forgot-password`, `/reset-password`, `/dashboard`, `/employees`, `/schedules`, `/reports`, `/timesheet`, `/whatsapp`, `/profile` e `/platform`; a ficha de um colaborador usa `/employees/<id>`. A primeira tela após autenticação é `/dashboard`; para superadmins ela abre a administração global (também acessível por `/platform`). O superadmin com vínculo em uma empresa pode retornar à área da empresa por **Voltar para empresa** (`/company-dashboard`). Essas rotas suportam acesso direto e atualização do navegador.
+As rotas das páginas são `/entrar`, `/cadastro`, `/recuperar-senha`, `/redefinir-senha`, `/painel`, `/colaboradores`, `/jornadas`, `/relatorios`, `/espelho-de-ponto`, `/ponto-whatsapp`, `/perfil`, `/admin-global` e `/criar-empresa`. A ficha de um colaborador usa `/colaboradores/<id>`; o painel da empresa para um superadmin usa `/painel-empresa`. As rotas antigas em inglês (como `/login`, `/dashboard` e `/employees`) continuam aceitas e redirecionam para os nomes em português. Após autenticar, `/painel` abre a administração global para superadmins. As rotas suportam acesso direto e atualização do navegador.
 
 ## Configuração do Supabase
 
-- Habilite autenticação por e-mail e permita os URLs de redirecionamento locais e publicados, incluindo `/dashboard` e `/reset-password` (ou uma regra como `https://SEU_DOMINIO/**`).
+- Habilite autenticação por e-mail e permita os URLs de redirecionamento locais e publicados, incluindo `/painel` e `/redefinir-senha`. Mantenha também `/dashboard` e `/reset-password` permitidos enquanto houver links antigos enviados (ou use uma regra como `https://SEU_DOMINIO/**`).
 - A primeira conta cria a empresa e recebe o perfil de administradora.
 - Para colocar os e-mails em português, abra **Authentication → Email Templates** no Dashboard e atualize:
   - **Invite user**: assunto `Convite para o GISP Dot`; conteúdo de `supabase/templates/invite.html`.
