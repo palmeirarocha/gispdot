@@ -28,8 +28,11 @@ Abra o endereço local mostrado pelo Vite. Nunca use uma chave `service_role` ou
 - Para colocar os e-mails em português, abra **Authentication → Email Templates** no Dashboard e atualize:
   - **Invite user**: assunto `Convite para o GISP Dot`; conteúdo de `supabase/templates/invite.html`.
   - **Confirm signup**: assunto `Confirme seu e-mail — GISP Dot`; conteúdo de `supabase/templates/confirmation.html`.
+  - **Magic link or OTP**: assunto `Acesse o GISP Dot`; conteúdo de `supabase/templates/magic_link.html`.
+  - **Change email address**: assunto `Confirme seu novo e-mail — GISP Dot`; conteúdo de `supabase/templates/email_change.html`.
   - **Reset password**: assunto `Redefina sua senha — GISP Dot`; conteúdo de `supabase/templates/recovery.html`.
-  - Copie o HTML completo de cada arquivo para o campo de conteúdo do respectivo template e salve. Os links usam `{{ .ConfirmationURL }}` do Supabase; mantenha esse placeholder.
+  - **Reauthentication**: assunto `Confirme sua identidade — GISP Dot`; conteúdo de `supabase/templates/reauthentication.html`.
+  - Copie o HTML completo de cada arquivo para o campo de conteúdo do respectivo template e salve. Mantenha os placeholders do Supabase: `{{ .ConfirmationURL }}` para links e `{{ .Token }}` para o código de reautenticação.
 - Configure SMTP próprio em **Project Settings → Authentication → SMTP Settings** para enviar convites de forma confiável. O servidor de e-mail padrão do Supabase tem limite muito baixo (2 e-mails por hora) e é voltado a testes.
 - Publique a Edge Function que envia convites:
 
@@ -52,6 +55,20 @@ Se o convite falhar, a interface agora mostra o motivo informado pela função. 
 Um e-mail de colaborador que já tenha conta confirmada no Supabase é associado diretamente à empresa, sem enviar um segundo convite; a pessoa entra com a conta que já possui. Se já houver vínculo ou convite pendente para o e-mail, a interface informa isso.
 
 A migração `20261130180000_restrict_member_updates.sql` restringe alterações feitas pelo navegador ao campo de jornada do colaborador; mudanças de perfil/permissão não podem ser feitas pela API pública.
+
+### Fotos de crachá
+
+A migração `20261130190000_add_badge_photos.sql` adiciona o envio e a remoção de fotos de crachá. Aplique-a junto com as demais migrações usando `npx supabase db push --remote`. O bucket `employee-badge-photos` é privado; as imagens aceitam JPG, PNG ou WEBP até 5 MB e são exibidas por URLs temporárias assinadas. Cada pessoa pode gerenciar a própria foto, e administradores ativos podem gerenciar fotos da equipe na página de colaboradores.
+
+As políticas do Storage limitam leitura, envio e remoção à própria pessoa ou a administradores ativos da mesma empresa. As fotos são dados pessoais: conceda acesso administrativo somente a quem precisa e observe as regras de privacidade e retenção da empresa.
+
+### Ficha cadastral e admissional
+
+A migração `20261130190600_add_employee_admission_profiles.sql` cria a ficha pessoal, de contato, endereço, documentos e vínculo trabalhista. Depois de aceitar o convite e entrar, o colaborador pode preencher e atualizar os próprios dados em **Meu perfil**; administradores podem abrir e corrigir a ficha de cada pessoa pela página **Colaboradores**.
+
+Remuneração e dados de pagamento ficam em uma tabela separada. O colaborador pode consultar apenas os próprios dados, enquanto somente administradores podem incluir ou alterar remuneração, banco e chave Pix. As permissões são aplicadas no banco com RLS e funções validadas; não coloque esses campos em `company_members` nem em variáveis do navegador. Esta versão armazena números e informações digitadas, não imagens ou cópias de documentos.
+
+Trate CPF, documentos, endereço, dados bancários e salário como dados pessoais restritos: limite o número de administradores, defina retenção e descarte adequados, e valide os procedimentos de admissão e obrigações legais com o responsável de RH/contabilidade antes de usar em produção.
 
 O diretório `supabase/` e o arquivo `supabase/config.toml` devem estar presentes no repositório. O CLI guarda o vínculo local do projeto em arquivos temporários ignorados pelo Git; não adicione esses arquivos nem credenciais ao commit.
 

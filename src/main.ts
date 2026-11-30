@@ -4,7 +4,7 @@ import { supabase, supabaseConfigured } from "./supabase";
 import "./style.css";
 
 type Role = "admin" | "employee";
-type View = "overview" | "team" | "schedules" | "reports" | "whatsapp";
+type View = "overview" | "team" | "schedules" | "reports" | "whatsapp" | "profile";
 type PunchType = "entry" | "break_start" | "break_end" | "exit";
 type Company = { id: string; name: string; timezone: string };
 type Membership = {
@@ -16,6 +16,20 @@ type Membership = {
   role: Role;
   status: "active" | "invited" | "suspended";
   schedule_id: string | null;
+  badge_photo_path: string | null;
+  badgePhotoUrl?: string;
+};
+type EmployeeProfile = {
+  company_id: string;
+  member_id: string;
+  updated_at: string;
+  [field: string]: unknown;
+};
+type EmployeeCompensation = {
+  company_id: string;
+  member_id: string;
+  updated_at: string;
+  [field: string]: unknown;
 };
 type Schedule = {
   id: string;
@@ -48,7 +62,10 @@ type AppState = {
   company: Company | null;
   memberships: Membership[];
   selectedMembership: Membership | null;
+  profileMemberId: string | null;
   members: Membership[];
+  employeeProfiles: EmployeeProfile[];
+  employeeCompensation: EmployeeCompensation[];
   schedules: Schedule[];
   events: PunchEvent[];
   loading: boolean;
@@ -68,7 +85,10 @@ const state: AppState = {
   company: null,
   memberships: [],
   selectedMembership: null,
+  profileMemberId: null,
   members: [],
+  employeeProfiles: [],
+  employeeCompensation: [],
   schedules: [],
   events: [],
   loading: true,
@@ -96,6 +116,7 @@ const icon = {
   play: '<svg viewBox="0 0 24 24" fill="none"><path d="m8 5 11 7-11 7V5Z" fill="currentColor"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.3" stroke="currentColor" stroke-width="1.7"/><path d="m15.5 15.5 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+  profile: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20a7 7 0 0 1 14 0M18 5.5h2.5m-1.25-1.25v2.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
 };
 
 const navItems: { id: View; label: string; symbol: keyof typeof icon }[] = [
@@ -104,6 +125,7 @@ const navItems: { id: View; label: string; symbol: keyof typeof icon }[] = [
   { id: "schedules", label: "Jornadas", symbol: "clock" },
   { id: "reports", label: "Relatórios", symbol: "chart" },
   { id: "whatsapp", label: "Ponto via WhatsApp", symbol: "phone" },
+  { id: "profile", label: "Meu perfil", symbol: "profile" },
 ];
 
 function escapeHtml(value: unknown): string {
@@ -183,6 +205,14 @@ function timeLabel(value: string | Date, timezone: string): string {
 
 function initials(name: string): string {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
+}
+
+function avatarMarkup(name: string, photoUrl?: string, extraClass = ""): string {
+  const classes = ["avatar", extraClass].filter(Boolean).join(" ");
+  const content = photoUrl
+    ? `<img src="${escapeHtml(photoUrl)}" alt="" loading="lazy">`
+    : escapeHtml(initials(name));
+  return `<span class="${classes}">${content}</span>`;
 }
 
 function displayError(error: { code?: string; message?: string } | null, fallback: string): string {
@@ -293,11 +323,11 @@ function renderShell(content: string): void {
       ${brand()}
       <p class="nav-label">${isAdmin ? "Menu principal" : "Meu espaço"}</p>
       <nav class="nav-list" aria-label="Navegação principal">
-        ${isAdmin ? navItems.map(navButton).join("") : navButton(navItems[0])}
+        ${isAdmin ? navItems.map(navButton).join("") : [navItems[0], navItems.at(-1)!].map(navButton).join("")}
       </nav>
       <div class="sidebar-spacer"></div>
       <div class="sidebar-bottom"><div class="sidebar-divider"></div>
-        <div class="profile-row"><div class="avatar">${escapeHtml(initials(membership?.full_name ?? "GISP Dot"))}</div><div class="user-info"><strong>${escapeHtml(membership?.full_name ?? "")}</strong><small>${isAdmin ? "Administradora" : "Colaboradora"}</small></div>
+        <div class="profile-row">${avatarMarkup(membership?.full_name ?? "GISP Dot", membership?.badgePhotoUrl)}<div class="user-info"><strong>${escapeHtml(membership?.full_name ?? "")}</strong><small>${isAdmin ? "Administradora" : "Colaboradora"}</small></div>
           <button type="button" class="icon-button" title="Sair da conta" aria-label="Sair da conta" data-action="signout">${icon.logout}</button>
         </div>
       </div>
@@ -374,7 +404,7 @@ function eventsTable(events: PunchEvent[], members: Membership[], timezone: stri
   if (!events.length) return `<div class="empty-state">Nenhuma marcação registrada hoje.</div>`;
   const rows = [...events].reverse().map((event) => {
     const member = members.find((item) => item.id === event.member_id);
-    return `<tr>${includeMember ? `<td><div class="person-cell"><span class="avatar">${escapeHtml(initials(member?.full_name ?? "Colaborador"))}</span><div><strong>${escapeHtml(member?.full_name ?? "Colaborador")}</strong><small>${escapeHtml(member?.email ?? "")}</small></div></div></td>` : ""}
+    return `<tr>${includeMember ? `<td><div class="person-cell">${avatarMarkup(member?.full_name ?? "Colaborador", member?.badgePhotoUrl)}<div><strong>${escapeHtml(member?.full_name ?? "Colaborador")}</strong><small>${escapeHtml(member?.email ?? "")}</small></div></div></td>` : ""}
       <td>${escapeHtml(eventName(event.event_type))}</td><td>${escapeHtml(timeLabel(event.happened_at, timezone))}</td><td><div>${escapeHtml(event.source === "whatsapp" ? "WhatsApp" : "Web")}</div>${locationReference(event)}</td></tr>`;
   }).join("");
   return `<div class="table-wrap"><table><thead><tr>${includeMember ? "<th>COLABORADOR</th>" : ""}<th>MARCAÇÃO</th><th>HORÁRIO</th><th>ORIGEM / LOCALIZAÇÃO</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -418,7 +448,7 @@ function adminOverview(): string {
     const personalEvents = state.events.filter((event) => event.member_id === member.id);
     const entry = personalEvents.find((event) => event.event_type === "entry");
     const schedule = scheduleFor(member);
-    return `<tr><td><div class="person-cell"><span class="avatar">${escapeHtml(initials(member.full_name))}</span><div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(schedule?.name ?? member.email)}</small></div></div></td>
+    return `<tr><td><div class="person-cell">${avatarMarkup(member.full_name, member.badgePhotoUrl)}<div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(schedule?.name ?? member.email)}</small></div></div></td>
       <td>${entry ? escapeHtml(timeLabel(entry.happened_at, state.company!.timezone)) : "—"}</td><td>${escapeHtml(durationLabel(workedMinutes(personalEvents)))}</td><td>${pill(status.text, status.color)}</td></tr>`;
   }).join("");
   return `${heading(`Olá, ${escapeHtml(state.selectedMembership?.full_name.split(" ")[0] ?? "")} 👋`, `Resumo real da equipe para ${escapeHtml(dateLabel(state.company!.timezone))}.`, `<button class="button primary" type="button" data-view="team">${icon.plus}<span>Convidar colaborador</span></button>`)}
@@ -486,11 +516,12 @@ function teamView(): string {
       : member.status === "invited" ? { text: "Convite enviado", color: "orange" as const }
         : { text: "Suspenso", color: "red" as const };
     const memberSchedule = scheduleFor(member);
-    return `<tr><td><div class="person-cell"><span class="avatar">${escapeHtml(initials(member.full_name))}</span><div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(member.email)}</small></div></div></td>
-      <td>${member.role === "admin" ? "Administrador" : "Colaborador"}</td><td>${member.role === "admin" ? escapeHtml(memberSchedule?.name ?? "—") : `<select class="select" aria-label="Jornada de ${escapeHtml(member.full_name)}" data-assign="${escapeHtml(member.id)}">${scheduleOptions.replace(`value="${escapeHtml(member.schedule_id ?? "")}"`, `value="${escapeHtml(member.schedule_id ?? "")}" selected`)}</select>`}</td><td>${pill(status.text, status.color)}</td></tr>`;
+    const hasEmployeeProfile = state.employeeProfiles.some((profile) => profile.member_id === member.id);
+    return `<tr><td><div class="person-cell">${avatarMarkup(member.full_name, member.badgePhotoUrl)}<div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(member.email)}</small></div></div></td>
+      <td>${member.role === "admin" ? "Administrador" : "Colaborador"}</td><td>${member.role === "admin" ? escapeHtml(memberSchedule?.name ?? "—") : `<select class="select" aria-label="Jornada de ${escapeHtml(member.full_name)}" data-assign="${escapeHtml(member.id)}">${scheduleOptions.replace(`value="${escapeHtml(member.schedule_id ?? "")}"`, `value="${escapeHtml(member.schedule_id ?? "")}" selected`)}</select>`}</td><td>${pill(status.text, status.color)}</td><td><div class="team-photo-action"><label class="photo-upload-inline">${member.badge_photo_path ? "Alterar foto" : "Adicionar foto"}<input type="file" accept="image/jpeg,image/png,image/webp" data-badge-upload="${escapeHtml(member.id)}" aria-label="Enviar foto de crachá de ${escapeHtml(member.full_name)}"></label>${member.badge_photo_path ? `<button class="text-button" type="button" data-remove-badge="${escapeHtml(member.id)}">Remover</button>` : ""}</div></td><td>${pill(hasEmployeeProfile ? "Ficha iniciada" : "Pendente", hasEmployeeProfile ? "green" : "orange")} <button class="text-button" type="button" data-member-profile="${escapeHtml(member.id)}">Abrir ficha</button></td></tr>`;
   }).join("");
   return `${heading("Colaboradores", "Gerencie os acessos e a jornada da equipe.", inviteAction)}
-    <section class="card" id="invite-card"><div class="card-heading"><div><h2>Convidar colaborador</h2><p>O convite será enviado por e-mail; o usuário define a própria senha.</p></div></div>
+    <section class="card" id="invite-card"><div class="card-heading"><div><h2>Convidar colaborador</h2><p>Após aceitar o convite e entrar no sistema, a pessoa poderá completar sua ficha trabalhista em “Meu perfil”.</p></div></div>
       <form class="form-grid" data-form="invite-member">
         <div class="field"><label for="invite-name">Nome completo</label><input class="input" id="invite-name" name="full_name" minlength="2" maxlength="120" required></div>
         <div class="field"><label for="invite-email">E-mail</label><input class="input" id="invite-email" name="email" type="email" required></div>
@@ -499,7 +530,191 @@ function teamView(): string {
       </form>
     </section>
     <section class="card table-card" style="margin-top:18px"><div class="table-heading"><div><h2>Equipe da empresa</h2><p>${state.members.length} vínculo(s) visíveis para sua organização</p></div></div>
-      <div class="table-wrap"><table><thead><tr><th>COLABORADOR</th><th>PERFIL</th><th>JORNADA</th><th>ACESSO</th></tr></thead><tbody>${membersTable || `<tr><td colspan="4"><div class="empty-state">Nenhum colaborador encontrado.</div></td></tr>`}</tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>COLABORADOR</th><th>PERFIL</th><th>JORNADA</th><th>ACESSO</th><th>FOTO DE CRACHÁ</th><th>FICHA ADMISSIONAL</th></tr></thead><tbody>${membersTable || `<tr><td colspan="6"><div class="empty-state">Nenhum colaborador encontrado.</div></td></tr>`}</tbody></table></div>
+    </section>`;
+}
+
+type ProfileField = {
+  name: string;
+  label: string;
+  type?: "text" | "email" | "tel" | "date" | "number" | "select" | "checkbox";
+  maxlength?: number;
+  step?: string;
+  min?: number;
+  options?: { value: string; label: string }[];
+};
+
+const employeeProfileSections: { title: string; fields: ProfileField[] }[] = [
+  {
+    title: "Dados pessoais e contato",
+    fields: [
+      { name: "social_name", label: "Nome social (se aplicável)", maxlength: 120 },
+      { name: "birth_date", label: "Data de nascimento", type: "date" },
+      { name: "nationality", label: "Nacionalidade", maxlength: 80 },
+      { name: "marital_status", label: "Estado civil", type: "select", options: [
+        { value: "single", label: "Solteiro(a)" }, { value: "married", label: "Casado(a)" },
+        { value: "stable_union", label: "União estável" }, { value: "divorced", label: "Divorciado(a)" },
+        { value: "widowed", label: "Viúvo(a)" }, { value: "other", label: "Outro" },
+      ] },
+      { name: "mother_name", label: "Nome da mãe", maxlength: 120 },
+      { name: "father_name", label: "Nome do pai", maxlength: 120 },
+      { name: "education_level", label: "Escolaridade", type: "select", options: [
+        { value: "elementary_incomplete", label: "Ensino fundamental incompleto" },
+        { value: "elementary_complete", label: "Ensino fundamental completo" },
+        { value: "high_school_incomplete", label: "Ensino médio incompleto" },
+        { value: "high_school_complete", label: "Ensino médio completo" },
+        { value: "higher_incomplete", label: "Ensino superior incompleto" },
+        { value: "higher_complete", label: "Ensino superior completo" },
+        { value: "postgraduate", label: "Pós-graduação" },
+        { value: "other", label: "Outro" },
+      ] },
+      { name: "dependents_count", label: "Número de dependentes", type: "number", min: 0 },
+      { name: "personal_email", label: "E-mail pessoal", type: "email", maxlength: 254 },
+      { name: "phone", label: "Celular / telefone", type: "tel", maxlength: 30 },
+    ],
+  },
+  {
+    title: "Contato de emergência",
+    fields: [
+      { name: "emergency_contact_name", label: "Nome", maxlength: 120 },
+      { name: "emergency_contact_relationship", label: "Parentesco / relação", maxlength: 60 },
+      { name: "emergency_contact_phone", label: "Telefone", type: "tel", maxlength: 30 },
+    ],
+  },
+  {
+    title: "Endereço residencial",
+    fields: [
+      { name: "postal_code", label: "CEP", maxlength: 12 },
+      { name: "address_street", label: "Logradouro", maxlength: 160 },
+      { name: "address_number", label: "Número", maxlength: 20 },
+      { name: "address_complement", label: "Complemento", maxlength: 100 },
+      { name: "address_neighborhood", label: "Bairro", maxlength: 100 },
+      { name: "address_city", label: "Cidade", maxlength: 100 },
+      { name: "address_state", label: "UF", maxlength: 2 },
+    ],
+  },
+  {
+    title: "Documentos de identificação",
+    fields: [
+      { name: "cpf", label: "CPF", maxlength: 14 },
+      { name: "rg_number", label: "RG / identidade", maxlength: 30 },
+      { name: "rg_issuer", label: "Órgão emissor", maxlength: 30 },
+      { name: "rg_state", label: "UF do RG", maxlength: 2 },
+      { name: "rg_issue_date", label: "Data de emissão do RG", type: "date" },
+      { name: "voter_registration", label: "Título de eleitor", maxlength: 30 },
+      { name: "voter_zone", label: "Zona eleitoral", maxlength: 10 },
+      { name: "voter_section", label: "Seção eleitoral", maxlength: 10 },
+      { name: "military_certificate", label: "Certificado militar (se aplicável)", maxlength: 40 },
+      { name: "cnh_number", label: "CNH (se aplicável)", maxlength: 30 },
+      { name: "cnh_category", label: "Categoria da CNH", maxlength: 5 },
+      { name: "cnh_expiry", label: "Validade da CNH", type: "date" },
+      { name: "passport_number", label: "Passaporte (se aplicável)", maxlength: 30 },
+      { name: "passport_expiry", label: "Validade do passaporte", type: "date" },
+    ],
+  },
+  {
+    title: "Dados trabalhistas",
+    fields: [
+      { name: "employment_type", label: "Tipo de vínculo", type: "select", options: [
+        { value: "clt", label: "CLT" }, { value: "temporary", label: "Temporário" },
+        { value: "apprentice", label: "Aprendiz" }, { value: "intern", label: "Estágio" },
+        { value: "pj", label: "Prestador(a) PJ" }, { value: "other", label: "Outro" },
+      ] },
+      { name: "job_title", label: "Cargo / função", maxlength: 120 },
+      { name: "department", label: "Departamento / setor", maxlength: 120 },
+      { name: "hire_date", label: "Data de admissão", type: "date" },
+      { name: "contract_end_date", label: "Término previsto (se houver)", type: "date" },
+      { name: "work_location", label: "Local de trabalho", maxlength: 160 },
+      { name: "union_name", label: "Sindicato / categoria (se aplicável)", maxlength: 160 },
+      { name: "ctps_number", label: "CTPS – número", maxlength: 30 },
+      { name: "ctps_series", label: "CTPS – série", maxlength: 20 },
+      { name: "ctps_state", label: "CTPS – UF", maxlength: 2 },
+      { name: "ctps_digital", label: "CTPS Digital", type: "checkbox" },
+      { name: "pis_number", label: "PIS / PASEP / NIT", maxlength: 30 },
+    ],
+  },
+];
+
+const compensationFields: ProfileField[] = [
+  { name: "salary_amount", label: "Valor da remuneração (R$)", type: "number", step: "0.01" },
+  { name: "salary_basis", label: "Base salarial", type: "select", options: [
+    { value: "monthly", label: "Mensal" }, { value: "hourly", label: "Por hora" }, { value: "daily", label: "Por dia" },
+  ] },
+  { name: "pay_frequency", label: "Periodicidade", type: "select", options: [
+    { value: "monthly", label: "Mensal" }, { value: "biweekly", label: "Quinzenal" }, { value: "weekly", label: "Semanal" },
+  ] },
+  { name: "pay_method", label: "Forma de pagamento", type: "select", options: [
+    { value: "bank_transfer", label: "Transferência bancária" }, { value: "cash", label: "Dinheiro" }, { value: "other", label: "Outra" },
+  ] },
+  { name: "bank_code", label: "Código do banco", maxlength: 10 },
+  { name: "bank_name", label: "Banco", maxlength: 100 },
+  { name: "bank_branch", label: "Agência", maxlength: 20 },
+  { name: "bank_account", label: "Conta", maxlength: 30 },
+  { name: "bank_account_digit", label: "Dígito da conta", maxlength: 5 },
+  { name: "bank_account_type", label: "Tipo de conta", type: "select", options: [
+    { value: "checking", label: "Corrente" }, { value: "savings", label: "Poupança" }, { value: "payment", label: "Pagamento" },
+  ] },
+  { name: "pix_key_type", label: "Tipo da chave Pix", type: "select", options: [
+    { value: "cpf", label: "CPF" }, { value: "cnpj", label: "CNPJ" }, { value: "email", label: "E-mail" },
+    { value: "phone", label: "Telefone" }, { value: "random", label: "Aleatória" },
+  ] },
+  { name: "pix_key", label: "Chave Pix", maxlength: 160 },
+  { name: "account_holder_name", label: "Titular da conta", maxlength: 120 },
+  { name: "account_holder_cpf", label: "CPF do titular", maxlength: 14 },
+];
+
+function profileFieldMarkup(field: ProfileField, values: Record<string, unknown>, disabled = false): string {
+  const value = values[field.name];
+  const inputType = field.type ?? "text";
+  const disabledAttribute = disabled ? "disabled" : "";
+  if (inputType === "checkbox") {
+    return `<label class="check-day profile-checkbox"><input type="checkbox" name="${field.name}" ${value === true || value === "true" ? "checked" : ""} ${disabledAttribute}>${field.label}</label>`;
+  }
+  if (inputType === "select") {
+    const options = field.options ?? [];
+    return `<div class="field"><label for="employee-${field.name}">${field.label}</label><select class="select" id="employee-${field.name}" name="${field.name}" ${disabledAttribute}><option value="">Não informado</option>${options.map((option) => `<option value="${option.value}" ${value === option.value ? "selected" : ""}>${option.label}</option>`).join("")}</select></div>`;
+  }
+  const numberAttributes = inputType === "number" ? `min="${field.min ?? 0}" step="${field.step ?? "1"}"` : "";
+  return `<div class="field"><label for="employee-${field.name}">${field.label}</label><input class="input" id="employee-${field.name}" name="${field.name}" type="${inputType}" value="${escapeHtml(value ?? "")}" ${field.maxlength ? `maxlength="${field.maxlength}"` : ""} ${numberAttributes} ${disabledAttribute}></div>`;
+}
+
+function profileView(): string {
+  const currentMember = state.selectedMembership!;
+  const isAdmin = currentMember.role === "admin";
+  const member = isAdmin
+    ? state.members.find((item) => item.id === state.profileMemberId) ?? currentMember
+    : currentMember;
+  const profile = state.employeeProfiles.find((item) => item.member_id === member.id) ?? {
+    company_id: member.company_id, member_id: member.id, updated_at: "",
+  };
+  const compensation = state.employeeCompensation.find((item) => item.member_id === member.id) ?? {
+    company_id: member.company_id, member_id: member.id, updated_at: "",
+  };
+  const profileCards = employeeProfileSections.map((section) => `<section class="card admission-card"><div class="card-heading"><div><h2>${section.title}</h2></div></div><div class="form-grid">${section.fields.map((field) => profileFieldMarkup(field, profile)).join("")}</div></section>`).join("");
+  const financeFields = compensationFields.map((field) => profileFieldMarkup(field, compensation, !isAdmin)).join("");
+  const photoCard = `<section class="card badge-profile-card">
+    <div class="card-heading"><div><h2>Foto de crachá</h2><p>JPG, PNG ou WEBP. Máximo de 5 MB.</p></div></div>
+    <div class="badge-profile-content">${avatarMarkup(member.full_name, member.badgePhotoUrl, "avatar-large")}
+      <div class="badge-profile-details"><strong>${escapeHtml(member.full_name)}</strong><span>${escapeHtml(member.email)}</span>
+        <div class="badge-profile-actions"><label class="button primary photo-upload-label">${member.badge_photo_path ? "Alterar foto" : "Enviar foto"}<input type="file" accept="image/jpeg,image/png,image/webp" data-badge-upload="${escapeHtml(member.id)}" aria-label="Enviar foto de crachá"></label>
+          ${member.badge_photo_path ? `<button class="button" type="button" data-remove-badge="${escapeHtml(member.id)}">Remover foto</button>` : ""}
+        </div>
+      </div>
+    </div>
+  </section>`;
+  const headingText = isAdmin && member.id !== currentMember.id ? `Ficha de ${member.full_name}` : "Meu perfil";
+  const submitLabel = isAdmin && member.id !== currentMember.id ? "Salvar ficha do colaborador" : "Salvar meus dados";
+  const backAction = isAdmin && member.id !== currentMember.id
+    ? `<button class="button" type="button" data-view="team">Voltar à equipe</button>`
+    : "";
+  return `${heading(headingText, "Preencha e mantenha atualizados os dados necessários para sua relação de trabalho.", backAction)}${photoCard}
+    <form class="admission-form" data-form="save-employee-profile" data-member-id="${escapeHtml(member.id)}">
+      <section class="card admission-identity"><strong>${escapeHtml(member.full_name)}</strong><span>${escapeHtml(member.email)}</span><small>O nome e o e-mail de acesso são gerenciados pelo vínculo da empresa.</small></section>
+      ${profileCards}
+      <div class="admission-form-actions">${authFeedback()}<button class="button primary" type="submit">${submitLabel}</button></div>
+    </form>
+    <section class="card admission-card compensation-card"><div class="card-heading"><div><h2>Remuneração e dados para pagamento</h2><p>Informações financeiras privadas: apenas você e os administradores da empresa podem consultar. Somente administradores podem editar.</p></div></div>
+      ${isAdmin ? `<form class="form-grid" data-form="save-employee-compensation" data-member-id="${escapeHtml(member.id)}">${financeFields}<div class="admission-form-actions">${authFeedback()}<button class="button primary" type="submit">Salvar dados financeiros</button></div></form>` : `<div class="form-grid">${financeFields}</div><p class="photo-help">Para corrigir remuneração ou conta de recebimento, solicite a um administrador.</p>`}
     </section>`;
 }
 
@@ -532,7 +747,7 @@ function reportsView(): string {
   const rows = active.map((member) => {
     const events = state.events.filter((event) => event.member_id === member.id);
     const start = events.find((event) => event.event_type === "entry");
-    return `<tr><td><div class="person-cell"><span class="avatar">${escapeHtml(initials(member.full_name))}</span><div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(member.email)}</small></div></div></td><td>${start ? escapeHtml(timeLabel(start.happened_at, state.company!.timezone)) : "—"}</td><td>${escapeHtml(durationLabel(workedMinutes(events)))}</td><td>${events.length}</td></tr>`;
+    return `<tr><td><div class="person-cell">${avatarMarkup(member.full_name, member.badgePhotoUrl)}<div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(member.email)}</small></div></div></td><td>${start ? escapeHtml(timeLabel(start.happened_at, state.company!.timezone)) : "—"}</td><td>${escapeHtml(durationLabel(workedMinutes(events)))}</td><td>${events.length}</td></tr>`;
   }).join("");
   return `${heading("Relatório diário", `Dados reais de ${escapeHtml(dateLabel(state.company!.timezone))}.`)}
     <div class="grid metrics">${metric("Horas trabalhadas", durationLabel(minutes), "Soma das marcações de hoje", "clock")}${metric("Colaboradores ativos", String(active.length), "Membros ativos da organização", "users", "green")}${metric("Marcações registradas", String(state.events.length), "Eventos imutáveis no sistema", "check")}${metric("Convites pendentes", String(state.members.filter((member) => member.status === "invited").length), "Aguardando aceite", "chart", "orange")}</div>
@@ -579,8 +794,11 @@ function renderWorkspace(): void {
     schedules: schedulesView,
     reports: reportsView,
     whatsapp: whatsappView,
+    profile: profileView,
   };
-  const content = !isAdmin && state.view !== "overview" ? employeeOverview() : views[state.view]();
+  const content = !isAdmin && state.view !== "overview" && state.view !== "profile"
+    ? employeeOverview()
+    : views[state.view]();
   renderShell(content);
 }
 
@@ -607,13 +825,15 @@ async function loadWorkspace(membership: Membership): Promise<void> {
   state.selectedMembership = membership;
   state.company = null;
   renderWorkspace();
-  const [companyResult, membersResult, schedulesResult] = await Promise.all([
+  const [companyResult, membersResult, schedulesResult, employeeProfilesResult, compensationResult] = await Promise.all([
     supabase.from("companies").select("id,name,timezone").eq("id", membership.company_id).single(),
     supabase.from("company_members").select("*").eq("company_id", membership.company_id).order("full_name"),
     supabase.from("work_schedules").select("*").eq("company_id", membership.company_id).order("name"),
+    supabase.from("employee_profiles").select("*").eq("company_id", membership.company_id),
+    supabase.from("employee_compensation").select("*").eq("company_id", membership.company_id),
   ]);
-  if (companyResult.error || membersResult.error || schedulesResult.error) {
-    console.error("Could not load company workspace", companyResult.error, membersResult.error, schedulesResult.error);
+  if (companyResult.error || membersResult.error || schedulesResult.error || employeeProfilesResult.error || compensationResult.error) {
+    console.error("Could not load company workspace", companyResult.error, membersResult.error, schedulesResult.error, employeeProfilesResult.error, compensationResult.error);
     state.loading = false;
     state.feedback = "Não foi possível carregar os dados da empresa. Verifique a conexão e as políticas RLS.";
     state.feedbackType = "error";
@@ -623,6 +843,47 @@ async function loadWorkspace(membership: Membership): Promise<void> {
   state.company = companyResult.data as Company;
   state.members = membersResult.data as Membership[];
   state.schedules = schedulesResult.data as Schedule[];
+  state.employeeProfiles = employeeProfilesResult.data as EmployeeProfile[];
+  state.employeeCompensation = compensationResult.data as EmployeeCompensation[];
+  const refreshedMembership = state.members.find((member) => member.id === membership.id);
+  if (refreshedMembership) {
+    state.selectedMembership = Object.assign(refreshedMembership, { company: state.company });
+  }
+  if (!state.members.some((member) => member.id === state.profileMemberId)) {
+    state.profileMemberId = null;
+  }
+  let photoLoadWarning = false;
+  const membersWithPhotos = state.members.filter((member) => member.badge_photo_path);
+  if (membersWithPhotos.length) {
+    try {
+      const { data: signedPhotos, error: signedPhotosError } = await supabase.storage
+        .from("employee-badge-photos")
+        .createSignedUrls(membersWithPhotos.map((member) => member.badge_photo_path!), 3600);
+      if (signedPhotosError) {
+        console.error("Could not create signed badge photo URLs", signedPhotosError);
+        photoLoadWarning = true;
+      } else {
+        const signedByPath = new Map(
+          signedPhotos.map((photo) => [photo.path, photo.signedUrl]),
+        );
+        for (const member of membersWithPhotos) {
+          const signedUrl = signedByPath.get(member.badge_photo_path);
+          if (signedUrl) {
+            member.badgePhotoUrl = signedUrl;
+            if (member.id === state.selectedMembership?.id) {
+              state.selectedMembership.badgePhotoUrl = signedUrl;
+            }
+          } else photoLoadWarning = true;
+        }
+        if (photoLoadWarning) {
+          console.error("Some badge photos could not be loaded due to storage permissions or missing files");
+        }
+      }
+    } catch (error) {
+      console.error("Could not create signed badge photo URLs", error);
+      photoLoadWarning = true;
+    }
+  }
   const [start, end] = dayRange(state.company.timezone);
   const eventsResult = await supabase.from("punch_events")
     .select("id,company_id,member_id,event_type,source,happened_at,latitude,longitude,accuracy_meters,location_status")
@@ -640,8 +901,8 @@ async function loadWorkspace(membership: Membership): Promise<void> {
   }
   state.events = eventsResult.data as PunchEvent[];
   state.loading = false;
-  state.feedback = "";
-  state.feedbackType = "";
+  state.feedback = photoLoadWarning ? "Algumas fotos de crachá não puderam ser carregadas. Confira as políticas do Storage no Supabase." : "";
+  state.feedbackType = photoLoadWarning ? "error" : "";
   renderWorkspace();
 }
 
@@ -650,8 +911,11 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
   if (state.selectedMembership?.user_id !== user.id) {
     state.memberships = [];
     state.selectedMembership = null;
+    state.profileMemberId = null;
     state.company = null;
     state.members = [];
+    state.employeeProfiles = [];
+    state.employeeCompensation = [];
     state.schedules = [];
     state.events = [];
   }
@@ -664,7 +928,7 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
     console.error("Could not activate invited memberships", activateError);
   }
   const { data, error } = await supabase.from("company_members")
-    .select("id,company_id,user_id,full_name,email,role,status,schedule_id,created_at")
+    .select("id,company_id,user_id,full_name,email,role,status,schedule_id,badge_photo_path,created_at")
     .eq("user_id", user.id)
     .eq("status", "active")
     .order("created_at");
@@ -680,7 +944,11 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
   if (!memberships.length) {
     state.memberships = [];
     state.selectedMembership = null;
+    state.profileMemberId = null;
     state.company = null;
+    state.members = [];
+    state.employeeProfiles = [];
+    state.employeeCompensation = [];
     state.loading = false;
     renderWorkspace();
     return;
@@ -707,6 +975,118 @@ async function loadAuthenticatedUser(user: User): Promise<void> {
 async function refreshWorkspace(): Promise<void> {
   if (!state.selectedMembership || !supabase) return;
   await loadWorkspace(state.selectedMembership);
+}
+
+async function uploadBadgePhoto(memberId: string, file: File, input: HTMLInputElement): Promise<void> {
+  if (!supabase || !state.company || !state.selectedMembership) return;
+  const member = state.members.find((item) => item.id === memberId);
+  const isOwnProfile = state.selectedMembership.id === memberId;
+  if (!member || (!isOwnProfile && state.selectedMembership.role !== "admin")) {
+    feedback("Você não tem permissão para alterar esta foto.", "error");
+    return;
+  }
+  const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+  if (!allowedTypes.includes(file.type)) {
+    feedback("Selecione uma imagem JPG, PNG ou WEBP.", "error");
+    input.value = "";
+    return;
+  }
+  if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+    feedback("A imagem deve ter conteúdo e no máximo 5 MB.", "error");
+    input.value = "";
+    return;
+  }
+
+  input.disabled = true;
+  clearFeedback();
+  const previousPath = member.badge_photo_path;
+  const fileName = `badge-${crypto.randomUUID()}`;
+  const objectPath = `${state.company.id}/${member.id}/${fileName}`;
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from("employee-badge-photos")
+      .upload(objectPath, file, { contentType: file.type, upsert: false });
+    if (uploadError) throw uploadError;
+
+    const { error: updateError } = await supabase.rpc("set_badge_photo_path", {
+      p_member_id: member.id,
+      p_object_name: fileName,
+    });
+    if (updateError) {
+      const { data: currentMember, error: verifyError } = await supabase
+        .from("company_members")
+        .select("badge_photo_path")
+        .eq("id", member.id)
+        .single();
+      if (verifyError) {
+        console.error("Could not verify whether the badge photo was saved", verifyError);
+        throw new Error("Não foi possível confirmar o salvamento da foto. O arquivo foi mantido por segurança; atualize a página antes de tentar novamente.");
+      }
+      if (currentMember?.badge_photo_path !== objectPath) {
+        const { error: cleanupError } = await supabase.storage
+          .from("employee-badge-photos")
+          .remove([objectPath]);
+        if (cleanupError) {
+          console.error("Could not clean up an unlinked badge photo", cleanupError);
+          throw new Error(`${errorText(updateError, "Não foi possível salvar a foto.")} O arquivo temporário também não pôde ser removido; contate a administração.`);
+        }
+        throw updateError;
+      }
+    }
+
+    await refreshWorkspace();
+    if (previousPath) {
+      const { error: removeError } = await supabase.storage
+        .from("employee-badge-photos")
+        .remove([previousPath]);
+      if (removeError) {
+        console.error("Could not remove the replaced badge photo", removeError);
+        feedback("Foto atualizada, mas a imagem anterior não pôde ser removida. Contate a administração.", "error");
+        return;
+      }
+    }
+    showToast("Foto de crachá atualizada.");
+  } catch (error) {
+    console.error("Badge photo upload failed", error);
+    feedback(errorText(error, "Não foi possível enviar a foto. Verifique a conexão e as políticas do Storage."), "error");
+  } finally {
+    input.value = "";
+    input.disabled = false;
+  }
+}
+
+async function removeBadgePhoto(memberId: string): Promise<void> {
+  if (!supabase || !state.selectedMembership) return;
+  const member = state.members.find((item) => item.id === memberId);
+  const isOwnProfile = state.selectedMembership.id === memberId;
+  if (!member || !member.badge_photo_path || (!isOwnProfile && state.selectedMembership.role !== "admin")) {
+    feedback("Você não tem permissão para remover esta foto.", "error");
+    return;
+  }
+  if (!window.confirm(`Remover a foto de crachá de ${member.full_name}?`)) return;
+
+  const photoPath = member.badge_photo_path;
+  clearFeedback();
+  try {
+    const { error: updateError } = await supabase.rpc("set_badge_photo_path", {
+      p_member_id: member.id,
+      p_object_name: null,
+    });
+    if (updateError) throw updateError;
+    await refreshWorkspace();
+    const { error: removeError } = await supabase.storage
+      .from("employee-badge-photos")
+      .remove([photoPath]);
+    if (removeError) {
+      console.error("Could not remove unlinked badge photo", removeError);
+      feedback("A foto foi desvinculada, mas o arquivo antigo não pôde ser removido. Contate a administração.", "error");
+      return;
+    }
+    showToast("Foto de crachá removida.");
+  } catch (error) {
+    console.error("Badge photo removal failed", error);
+    feedback(errorText(error, "Não foi possível remover a foto. Verifique as políticas do Storage."), "error");
+  }
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -820,8 +1200,8 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       if (error) throw error;
       await refreshWorkspace();
       feedback(data?.added
-        ? "Colaborador adicionado. Ele já pode entrar com a conta existente."
-        : "Convite enviado por e-mail.");
+        ? "Colaborador adicionado. Ele já pode entrar com a conta existente e completar a ficha em Meu perfil."
+        : "Convite enviado por e-mail. Após aceitar e entrar, a pessoa poderá completar a ficha em Meu perfil.");
       return;
     }
     if (formType === "create-schedule") {
@@ -840,6 +1220,28 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       state.view = "schedules";
       await refreshWorkspace();
       feedback("Jornada cadastrada.");
+    }
+    if (formType === "save-employee-profile" || formType === "save-employee-compensation") {
+      const memberId = form.dataset.memberId;
+      if (!memberId) throw new Error("Não foi possível identificar o vínculo da ficha.");
+      const payload = Object.fromEntries(
+        [...values.entries()]
+          .filter(([key]) => key !== "ctps_digital")
+          .map(([key, value]) => [key, String(value)]),
+      );
+      if (formType === "save-employee-profile") {
+        payload.ctps_digital = String(values.has("ctps_digital"));
+      }
+      const rpcName = formType === "save-employee-profile"
+        ? "save_employee_profile"
+        : "save_employee_compensation";
+      const { error } = await supabase.rpc(rpcName, {
+        p_member_id: memberId,
+        p_data: payload,
+      });
+      if (error) throw error;
+      await refreshWorkspace();
+      showToast(formType === "save-employee-profile" ? "Ficha trabalhista salva." : "Dados financeiros atualizados.");
     }
   } catch (error) {
     console.error(`Form action failed (${formType})`, error);
@@ -954,9 +1356,26 @@ root.addEventListener("submit", (event) => {
 
 root.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
+  const removeBadge = target.closest<HTMLElement>("[data-remove-badge]")?.dataset.removeBadge;
+  if (removeBadge) {
+    void removeBadgePhoto(removeBadge);
+    return;
+  }
+  const memberProfileId = target.closest<HTMLElement>("[data-member-profile]")?.dataset.memberProfile;
+  if (memberProfileId && state.selectedMembership?.role === "admin") {
+    state.profileMemberId = memberProfileId;
+    state.view = "profile";
+    state.menuOpen = false;
+    clearFeedback();
+    renderWorkspace();
+    return;
+  }
   const viewButton = target.closest<HTMLElement>("[data-view]");
-  if (viewButton && state.selectedMembership?.role === "admin") {
+  if (viewButton && (state.selectedMembership?.role === "admin" || viewButton.dataset.view === "profile")) {
     state.view = viewButton.dataset.view as View;
+    if (state.view === "profile" && state.selectedMembership?.role === "admin") {
+      state.profileMemberId = null;
+    }
     state.menuOpen = false;
     clearFeedback();
     renderWorkspace();
@@ -997,7 +1416,12 @@ root.addEventListener("click", (event) => {
 });
 
 root.addEventListener("change", (event) => {
-  const target = event.target as HTMLSelectElement;
+  const target = event.target as HTMLInputElement | HTMLSelectElement;
+  const badgeMemberId = target.dataset.badgeUpload;
+  if (badgeMemberId && target instanceof HTMLInputElement && target.files?.[0]) {
+    void uploadBadgePhoto(badgeMemberId, target.files[0], target);
+    return;
+  }
   if (target.dataset.action === "switch-company") {
     const membership = state.memberships.find((item) => item.company_id === target.value);
     if (membership) void loadWorkspace(membership);
@@ -1055,8 +1479,11 @@ async function start(): Promise<void> {
         state.loading = false;
         state.memberships = [];
         state.selectedMembership = null;
+        state.profileMemberId = null;
         state.company = null;
         state.members = [];
+        state.employeeProfiles = [];
+        state.employeeCompensation = [];
         state.schedules = [];
         state.events = [];
         renderAuth();

@@ -74,7 +74,8 @@ a { color: var(--primary); }
 .sidebar-bottom { display: grid; gap: 12px; }
 .sidebar-divider { height: 1px; background: var(--line); }
 .profile-row { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
-.avatar { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: #e9e7ff; color: #5e56c8; font-size: 11px; font-weight: 750; }
+.avatar { display: grid; width: 36px; height: 36px; flex: 0 0 auto; overflow: hidden; place-items: center; border-radius: 50%; background: #e9e7ff; color: #5e56c8; font-size: 11px; font-weight: 750; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
 .user-info { min-width: 0; flex: 1; }
 .user-info strong, .user-info small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-info strong { font-size: 12px; }
@@ -129,6 +130,33 @@ tr:last-child td { border-bottom: 0; }
 .person-cell strong, .person-cell small { display: block; }
 .person-cell strong { font-size: 11px; }
 .person-cell small { color: var(--muted); font-size: 10px; }
+.team-photo-action { display: flex; align-items: center; gap: 9px; }
+.photo-upload-inline, .text-button { color: var(--primary); cursor: pointer; font-size: 10px; font-weight: 650; }
+.photo-upload-inline:hover, .text-button:hover { text-decoration: underline; }
+.photo-upload-inline input, .photo-upload-label input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+.photo-upload-inline:focus-within, .photo-upload-label:focus-within { outline: 2px solid var(--primary); outline-offset: 3px; }
+.text-button { padding: 0; border: 0; background: transparent; }
+.badge-profile-card { max-width: 760px; }
+.badge-profile-content { display: flex; align-items: center; gap: 22px; }
+.avatar-large { width: 116px; height: 116px; font-size: 32px; }
+.badge-profile-details { display: grid; justify-items: start; gap: 6px; }
+.badge-profile-details > strong { font-size: 16px; }
+.badge-profile-details > span { color: var(--muted); font-size: 12px; }
+.badge-profile-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 9px; }
+.photo-upload-label { position: relative; overflow: hidden; }
+.photo-help { margin-top: 3px; color: var(--muted); font-size: 10px; }
+.admission-form { display: grid; gap: 16px; margin-top: 16px; }
+.admission-card { max-width: 100%; }
+.admission-card .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.admission-identity { display: grid; gap: 5px; }
+.admission-identity strong { font-size: 14px; }
+.admission-identity span, .admission-identity small { color: var(--muted); font-size: 11px; }
+.admission-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; grid-column: 1 / -1; }
+.compensation-card { margin-top: 16px; }
+.compensation-card .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.compensation-card .input:disabled, .compensation-card .select:disabled { opacity: .8; }
+.profile-checkbox { align-self: end; min-height: 42px; }
+.profile-checkbox input { width: 16px; height: 16px; accent-color: var(--primary); }
 .pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 20px; font-size: 10px; font-weight: 650; }
 .pill::before { width: 5px; height: 5px; border-radius: 50%; background: currentColor; content: ""; }
 .pill.green { background: var(--green-soft); color: var(--green); }
@@ -221,6 +249,7 @@ tr:last-child td { border-bottom: 0; }
   .page-heading { align-items: flex-start; margin-bottom: 21px; }
   .page-heading .button { min-height: 37px; padding: 0 10px; }
   .content-grid, .employee-grid { grid-template-columns: 1fr; }
+  .admission-card .form-grid, .compensation-card .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
   .metrics { gap: 10px; }
@@ -233,4 +262,7 @@ tr:last-child td { border-bottom: 0; }
   .clock-card { padding: 20px; }
   .form-grid { grid-template-columns: 1fr; }
   .auth-card { padding: 24px; }
+  .badge-profile-content { align-items: flex-start; gap: 15px; }
+  .avatar-large { width: 84px; height: 84px; font-size: 24px; }
+  .admission-card .form-grid, .compensation-card .form-grid { grid-template-columns: 1fr; }
 }
