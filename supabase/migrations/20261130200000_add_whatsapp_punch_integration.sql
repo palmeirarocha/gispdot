@@ -424,44 +424,50 @@ begin
       end if;
     end if;
   else
-    select link, member, company.name, company.timezone
-    into v_link, v_member, v_company_name, v_timezone
+    select link.* into v_link
     from public.whatsapp_member_links as link
-    join public.company_members as member
-      on member.id = link.member_id
-      and member.company_id = link.company_id
-    join public.companies as company on company.id = link.company_id
     where link.phone_number = p_sender_number
-      and link.revoked_at is null
-      and member.status = 'active'
-      and company.status = 'active';
+      and link.revoked_at is null;
 
     if not found then
       v_response := 'Número ainda não vinculado. Entre no GISP Dot, gere um código em Ponto via WhatsApp e envie: VINCULAR <código>';
     else
-      begin
-        v_event := public.register_whatsapp_punch_internal(
-          v_link.company_id,
-          v_link.member_id,
-          p_action
-        );
-        v_response := case p_action
-          when 'entry' then 'Entrada registrada às '
-          when 'break_start' then 'Início do intervalo registrado às '
-          when 'break_end' then 'Retorno do intervalo registrado às '
-          else 'Saída registrada às '
-        end || pg_catalog.to_char(v_event.happened_at at time zone v_timezone, 'HH24:MI') || '.';
-      exception
-        when sqlstate '22023' then
-          v_response := case sqlerrm
-            when 'first_punch_must_be_entry' then 'A primeira marcação do dia deve ser ENTRADA.'
-            when 'invalid_punch_transition' then 'Esse comando não corresponde à próxima etapa da jornada. Digite AJUDA para consultar as opções.'
-            when 'workday_already_closed' then 'A jornada de hoje já foi encerrada.'
-            else 'Comando inválido. Digite AJUDA para consultar as opções.'
-          end;
-        when sqlstate '42501' then
-          v_response := 'Sua empresa ou seu acesso está suspenso. Fale com a administração.';
-      end;
+      select company.name, company.timezone
+      into v_company_name, v_timezone
+      from public.company_members as member
+      join public.companies as company on company.id = member.company_id
+      where member.id = v_link.member_id
+        and member.company_id = v_link.company_id
+        and member.status = 'active'
+        and company.status = 'active';
+
+      if not found then
+        v_response := 'Número ainda não vinculado. Entre no GISP Dot, gere um código em Ponto via WhatsApp e envie: VINCULAR <código>';
+      else
+        begin
+          v_event := public.register_whatsapp_punch_internal(
+            v_link.company_id,
+            v_link.member_id,
+            p_action
+          );
+          v_response := case p_action
+            when 'entry' then 'Entrada registrada às '
+            when 'break_start' then 'Início do intervalo registrado às '
+            when 'break_end' then 'Retorno do intervalo registrado às '
+            else 'Saída registrada às '
+          end || pg_catalog.to_char(v_event.happened_at at time zone v_timezone, 'HH24:MI') || '.';
+        exception
+          when sqlstate '22023' then
+            v_response := case sqlerrm
+              when 'first_punch_must_be_entry' then 'A primeira marcação do dia deve ser ENTRADA.'
+              when 'invalid_punch_transition' then 'Esse comando não corresponde à próxima etapa da jornada. Digite AJUDA para consultar as opções.'
+              when 'workday_already_closed' then 'A jornada de hoje já foi encerrada.'
+              else 'Comando inválido. Digite AJUDA para consultar as opções.'
+            end;
+          when sqlstate '42501' then
+            v_response := 'Sua empresa ou seu acesso está suspenso. Fale com a administração.';
+        end;
+      end if;
     end if;
   end if;
 
