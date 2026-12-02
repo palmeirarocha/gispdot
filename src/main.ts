@@ -524,6 +524,8 @@ function displayError(error: { code?: string; message?: string } | null, fallbac
     timesheet_month_not_closed: "O aceite só fica disponível após o encerramento do mês.",
     timesheet_has_pending_corrections: "Resolva as solicitações de correção antes de aceitar o espelho.",
     timesheet_changed_refresh_before_signing: "O espelho mudou. Atualize os dados e revise a nova versão antes de aceitar.",
+    invalid_member_name: "Informe o nome completo com pelo menos 2 caracteres.",
+    member_name_update_denied: "Somente a administração ativa pode corrigir o nome deste colaborador.",
   };
   if (error.message && known[error.message]) return known[error.message];
   if (error.code === "23505") return "Este e-mail já está cadastrado nesta empresa.";
@@ -1017,9 +1019,15 @@ function profileView(): string {
   const backAction = isAdmin && member.id !== currentMember.id
     ? `<button class="button" type="button" data-view="team">Voltar à equipe</button>`
     : "";
-  return `${heading(headingText, "Preencha e mantenha atualizados os dados necessários para sua relação de trabalho.", backAction)}${photoCard}
+  const memberNameEditor = isAdmin
+    ? `<form class="card member-name-form" data-form="update-member-name" data-member-id="${escapeHtml(member.id)}">
+        <div class="field"><label for="member-full-name">Nome completo do colaborador</label><input class="input" id="member-full-name" name="full_name" value="${escapeHtml(member.full_name)}" minlength="2" maxlength="120" required></div>
+        <div class="member-name-form-actions"><small>Esta alteração atualiza o nome exibido no sistema e na ficha.</small><button class="button" type="submit">Atualizar nome</button></div>
+      </form>`
+    : "";
+  return `${heading(headingText, "Preencha e mantenha atualizados os dados necessários para sua relação de trabalho.", backAction)}${photoCard}${memberNameEditor}
     <form class="admission-form" data-form="save-employee-profile" data-member-id="${escapeHtml(member.id)}">
-      <section class="card admission-identity"><strong>${escapeHtml(member.full_name)}</strong><span>${escapeHtml(member.email)}</span><small>O nome e o e-mail de acesso são gerenciados pelo vínculo da empresa.</small></section>
+      <section class="card admission-identity"><strong>${escapeHtml(member.full_name)}</strong><span>${escapeHtml(member.email)}</span><small>${isAdmin ? "O e-mail de acesso é gerenciado pelo vínculo da empresa." : "O nome e o e-mail de acesso são gerenciados pela administração."}</small></section>
       ${profileCards}
       <div class="admission-form-actions">${authFeedback()}<button class="button primary" type="submit">${submitLabel}</button></div>
     </form>
@@ -2412,6 +2420,20 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       if (error) throw error;
       await loadTimesheet();
       showToast("Solicitação enviada ao colaborador para aceite.");
+      return;
+    }
+    if (formType === "update-member-name") {
+      const memberId = form.dataset.memberId;
+      if (!memberId || state.selectedMembership?.role !== "admin") {
+        throw new Error("Somente administradores podem atualizar o nome do colaborador.");
+      }
+      const { error } = await supabase.rpc("update_company_member_name", {
+        p_member_id: memberId,
+        p_full_name: String(values.get("full_name") ?? "").trim(),
+      });
+      if (error) throw error;
+      await refreshWorkspace();
+      showToast("Nome do colaborador atualizado.");
       return;
     }
     if (formType === "save-employee-profile" || formType === "save-employee-compensation") {

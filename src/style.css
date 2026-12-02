@@ -157,6 +157,9 @@ tr:last-child td { border-bottom: 0; }
 .compensation-card .input:disabled, .compensation-card .select:disabled { opacity: .8; }
 .profile-checkbox { align-self: end; min-height: 42px; }
 .profile-checkbox input { width: 16px; height: 16px; accent-color: var(--primary); }
+.member-name-form { display: grid; max-width: 760px; gap: 12px; margin: 16px 0; }
+.member-name-form-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.member-name-form-actions small { color: var(--muted); font-size: 11px; }
 .schedule-edit-form { display: grid; gap: 14px; padding: 8px; }
 .schedule-edit-actions, .schedule-actions, .correction-decisions { display: flex; flex-wrap: wrap; gap: 8px; }
 .schedule-actions .button { min-height: 34px; padding: 0 10px; }
@@ -315,6 +318,7 @@ tr:last-child td { border-bottom: 0; }
   .platform-header { align-items: flex-start; flex-direction: column; }
   .timesheet-report-heading { align-items: flex-start; flex-direction: column; }
   .timesheet-report-heading h2, .timesheet-report-heading p { text-align: left; }
+  .member-name-form-actions { align-items: flex-start; flex-direction: column; }
 }
 
 @media print {

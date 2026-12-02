@@ -68,6 +68,8 @@ As políticas do Storage limitam leitura, envio e remoção à própria pessoa o
 
 A migração `20261130190600_add_employee_admission_profiles.sql` cria a ficha pessoal, de contato, endereço, documentos e vínculo trabalhista. Depois de aceitar o convite e entrar, o colaborador pode preencher e atualizar os próprios dados em **Meu perfil**; administradores podem abrir e corrigir a ficha de cada pessoa pela página **Colaboradores**.
 
+Administradores também podem corrigir o nome completo diretamente na ficha do colaborador. A alteração atualiza o nome usado nas telas da empresa; o e-mail de acesso e a identidade da conta permanecem inalterados. A permissão é validada por RPC no banco e requer a migração `20261202232600_allow_admin_to_update_member_name.sql`.
+
 Remuneração e dados de pagamento ficam em uma tabela separada. O colaborador pode consultar apenas os próprios dados, enquanto somente administradores podem incluir ou alterar remuneração, banco e chave Pix. As permissões são aplicadas no banco com RLS e funções validadas; não coloque esses campos em `company_members` nem em variáveis do navegador. Esta versão armazena números e informações digitadas, não imagens ou cópias de documentos.
 
 Trate CPF, documentos, endereço, dados bancários e salário como dados pessoais restritos: limite o número de administradores, defina retenção e descarte adequados, e valide os procedimentos de admissão e obrigações legais com o responsável de RH/contabilidade antes de usar em produção.
