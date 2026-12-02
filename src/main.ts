@@ -74,6 +74,7 @@ type Schedule = {
   end_time: string;
   break_duration_minutes: number;
   working_days: number[];
+  is_active: boolean;
 };
 type PunchEvent = {
   id: string;
@@ -86,6 +87,35 @@ type PunchEvent = {
   longitude: number | null;
   accuracy_meters: number | null;
   location_status: "captured" | "denied" | "unavailable" | "timeout" | "not_requested";
+};
+type TimesheetPunchEvent = PunchEvent & {
+  original_event_type: PunchType;
+  original_happened_at: string;
+  correction_id: string | null;
+  correction_reason: string | null;
+};
+type PunchCorrection = {
+  id: string;
+  company_id: string;
+  member_id: string;
+  punch_event_id: string;
+  original_event_type: PunchType;
+  original_happened_at: string;
+  proposed_event_type: PunchType;
+  proposed_happened_at: string;
+  reason: string;
+  status: "pending" | "accepted" | "rejected";
+  proposed_by: string;
+  created_at: string;
+  decided_at: string | null;
+  employee_response: string | null;
+};
+type TimesheetSignature = {
+  id: string;
+  member_id: string;
+  month_start: string;
+  content_hash: string;
+  signed_at: string;
 };
 type AppState = {
   session: Session | null;
@@ -102,6 +132,7 @@ type AppState = {
   employeeProfiles: EmployeeProfile[];
   employeeCompensation: EmployeeCompensation[];
   schedules: Schedule[];
+  editingScheduleId: string | null;
   events: PunchEvent[];
   isPlatformSuperadmin: boolean;
   platformCompanies: PlatformCompany[];
@@ -114,7 +145,10 @@ type AppState = {
   whatsappLinkBusy: boolean;
   timesheetMonth: string;
   timesheetMemberId: string;
-  timesheetEvents: PunchEvent[];
+  timesheetEvents: TimesheetPunchEvent[];
+  timesheetCorrections: PunchCorrection[];
+  timesheetSignatures: TimesheetSignature[];
+  timesheetFingerprint: string;
   timesheetLoading: boolean;
   timesheetError: string;
   loading: boolean;
@@ -145,6 +179,7 @@ const state: AppState = {
   employeeProfiles: [],
   employeeCompensation: [],
   schedules: [],
+  editingScheduleId: null,
   events: [],
   isPlatformSuperadmin: false,
   platformCompanies: [],
@@ -168,6 +203,9 @@ const state: AppState = {
   timesheetMonth: "",
   timesheetMemberId: "",
   timesheetEvents: [],
+  timesheetCorrections: [],
+  timesheetSignatures: [],
+  timesheetFingerprint: "",
   timesheetLoading: false,
   timesheetError: "",
   loading: true,
@@ -473,6 +511,19 @@ function displayError(error: { code?: string; message?: string } | null, fallbac
     company_suspension_reason_required: "Informe um motivo de suspensão com pelo menos 5 caracteres.",
     company_not_found: "A empresa não foi encontrada.",
     company_suspended: "A empresa está suspensa; o registro de ponto está bloqueado.",
+    schedule_not_active: "Esta jornada está arquivada. Reative-a antes de vinculá-la a um colaborador.",
+    invalid_punch_correction: "Informe o tipo e o horário válidos para a correção.",
+    punch_correction_reason_required: "Descreva o motivo da correção com pelo menos 5 caracteres.",
+    punch_correction_already_pending: "Já existe uma solicitação pendente para esta marcação.",
+    punch_event_not_found: "A marcação selecionada não foi encontrada.",
+    company_admin_required: "Somente um administrador ativo da empresa pode propor correções.",
+    pending_punch_correction_not_found: "A solicitação não está mais pendente ou não pertence à sua conta.",
+    invalid_punch_correction_decision: "Escolha aceitar ou rejeitar a solicitação.",
+    punch_correction_response_too_long: "A resposta à solicitação excede o limite de 500 caracteres.",
+    only_the_employee_can_sign_their_timesheet: "Somente o próprio colaborador pode aceitar o espelho.",
+    timesheet_month_not_closed: "O aceite só fica disponível após o encerramento do mês.",
+    timesheet_has_pending_corrections: "Resolva as solicitações de correção antes de aceitar o espelho.",
+    timesheet_changed_refresh_before_signing: "O espelho mudou. Atualize os dados e revise a nova versão antes de aceitar.",
   };
   if (error.message && known[error.message]) return known[error.message];
   if (error.code === "23505") return "Este e-mail já está cadastrado nesta empresa.";
@@ -712,7 +763,7 @@ function adminOverview(): string {
       ${metric("Colaboradores ativos", String(active.length), `${invited} convite(s) aguardando`, "users", "green")}
       ${metric("Em expediente", String(working), "Com jornada iniciada hoje", "clock")}
       ${metric("Marcações hoje", String(lateEvents), "Registros persistidos no sistema", "check", "green")}
-      ${metric("Jornadas cadastradas", String(state.schedules.length), "Horários da empresa", "chart", "orange")}
+      ${metric("Jornadas cadastradas", String(state.schedules.filter((schedule) => schedule.is_active).length), "Horários ativos da empresa", "chart", "orange")}
     </div>
     <div class="grid content-grid">
       <section class="card table-card"><div class="table-heading"><div><h2>Equipe hoje</h2><p>Estado calculado pelas marcações do dia</p></div><button class="button subtle" type="button" data-view="team">Ver equipe</button></div>
@@ -764,7 +815,7 @@ function employeeOverview(): string {
 }
 
 function teamView(): string {
-  const schedules = state.schedules;
+  const schedules = state.schedules.filter((schedule) => schedule.is_active);
   const inviteAction = `<button class="button primary" type="button" data-action="focus-invite">${icon.plus}<span>Convidar colaborador</span></button>`;
   const scheduleOptions = `<option value="">Sem jornada</option>${schedules.map((schedule) => `<option value="${escapeHtml(schedule.id)}">${escapeHtml(schedule.name)}</option>`).join("")}`;
   const membersTable = state.members.map((member) => {
@@ -772,9 +823,12 @@ function teamView(): string {
       : member.status === "invited" ? { text: "Convite enviado", color: "orange" as const }
         : { text: "Suspenso", color: "red" as const };
     const memberSchedule = scheduleFor(member);
+    const memberScheduleOptions = memberSchedule && !memberSchedule.is_active
+      ? `<option value="${escapeHtml(memberSchedule.id)}">${escapeHtml(memberSchedule.name)} (Arquivada)</option>${scheduleOptions}`
+      : scheduleOptions;
     const hasEmployeeProfile = state.employeeProfiles.some((profile) => profile.member_id === member.id);
     return `<tr><td><div class="person-cell">${avatarMarkup(member.full_name, member.badgePhotoUrl)}<div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(member.email)}</small></div></div></td>
-      <td>${member.role === "admin" ? "Administrador" : "Colaborador"}</td><td>${member.role === "admin" ? escapeHtml(memberSchedule?.name ?? "—") : `<select class="select" aria-label="Jornada de ${escapeHtml(member.full_name)}" data-assign="${escapeHtml(member.id)}">${scheduleOptions.replace(`value="${escapeHtml(member.schedule_id ?? "")}"`, `value="${escapeHtml(member.schedule_id ?? "")}" selected`)}</select>`}</td><td>${pill(status.text, status.color)}</td><td><div class="team-photo-action"><label class="photo-upload-inline">${member.badge_photo_path ? "Alterar foto" : "Adicionar foto"}<input type="file" accept="image/jpeg,image/png,image/webp" data-badge-upload="${escapeHtml(member.id)}" aria-label="Enviar foto de crachá de ${escapeHtml(member.full_name)}"></label>${member.badge_photo_path ? `<button class="text-button" type="button" data-remove-badge="${escapeHtml(member.id)}">Remover</button>` : ""}</div></td><td>${pill(hasEmployeeProfile ? "Ficha iniciada" : "Pendente", hasEmployeeProfile ? "green" : "orange")} <button class="text-button" type="button" data-member-profile="${escapeHtml(member.id)}">Abrir ficha</button></td></tr>`;
+      <td>${member.role === "admin" ? "Administrador" : "Colaborador"}</td><td>${member.role === "admin" ? escapeHtml(memberSchedule?.name ?? "—") : `<select class="select" aria-label="Jornada de ${escapeHtml(member.full_name)}" data-assign="${escapeHtml(member.id)}">${memberScheduleOptions.replace(`value="${escapeHtml(member.schedule_id ?? "")}"`, `value="${escapeHtml(member.schedule_id ?? "")}" selected`)}</select>`}</td><td>${pill(status.text, status.color)}</td><td><div class="team-photo-action"><label class="photo-upload-inline">${member.badge_photo_path ? "Alterar foto" : "Adicionar foto"}<input type="file" accept="image/jpeg,image/png,image/webp" data-badge-upload="${escapeHtml(member.id)}" aria-label="Enviar foto de crachá de ${escapeHtml(member.full_name)}"></label>${member.badge_photo_path ? `<button class="text-button" type="button" data-remove-badge="${escapeHtml(member.id)}">Remover</button>` : ""}</div></td><td>${pill(hasEmployeeProfile ? "Ficha iniciada" : "Pendente", hasEmployeeProfile ? "green" : "orange")} <button class="text-button" type="button" data-member-profile="${escapeHtml(member.id)}">Abrir ficha</button></td></tr>`;
   }).join("");
   return `${heading("Colaboradores", "Gerencie os acessos e a jornada da equipe.", inviteAction)}
     <section class="card" id="invite-card"><div class="card-heading"><div><h2>Convidar colaborador</h2><p>Após aceitar o convite e entrar no sistema, a pessoa poderá completar sua ficha trabalhista em “Meu perfil”.</p></div></div>
@@ -974,26 +1028,35 @@ function profileView(): string {
     </section>`;
 }
 
+function scheduleFormFields(schedule?: Schedule): string {
+  const prefix = schedule ? `edit-schedule-${schedule.id}` : "schedule";
+  return `<div class="form-grid">
+      <div class="field"><label for="${prefix}-name">Nome</label><input class="input" id="${prefix}-name" name="name" minlength="2" maxlength="80" value="${escapeHtml(schedule?.name ?? "")}" required></div>
+      <div class="field"><label for="${prefix}-break">Intervalo (minutos)</label><input class="input" id="${prefix}-break" name="break_duration_minutes" type="number" min="0" max="300" value="${schedule?.break_duration_minutes ?? 60}" required></div>
+      <div class="field"><label for="${prefix}-start">Entrada prevista</label><input class="input" id="${prefix}-start" name="start_time" type="time" value="${escapeHtml(schedule?.start_time.slice(0, 5) ?? "09:00")}" required></div>
+      <div class="field"><label for="${prefix}-end">Saída prevista</label><input class="input" id="${prefix}-end" name="end_time" type="time" value="${escapeHtml(schedule?.end_time.slice(0, 5) ?? "18:00")}" required></div>
+    </div>
+    <div class="field"><label>Dias de trabalho</label><div class="check-days">${["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((day, index) => `<label class="check-day"><input type="checkbox" name="working_days" value="${index}" ${schedule ? (schedule.working_days.includes(index) ? "checked" : "") : (index > 0 && index < 6 ? "checked" : "")}>${day}</label>`).join("")}</div></div>`;
+}
+
 function schedulesView(): string {
   const scheduleRows = state.schedules.map((schedule) => {
     const assigned = state.members.filter((member) => member.schedule_id === schedule.id).length;
     const days = schedule.working_days.map((day) => ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][day]).join(", ");
-    return `<tr><td><strong>${escapeHtml(schedule.name)}</strong></td><td>${escapeHtml(days)}</td><td>${escapeHtml(schedule.start_time.slice(0, 5))} — ${escapeHtml(schedule.end_time.slice(0, 5))}</td><td>${schedule.break_duration_minutes} min</td><td>${assigned}</td></tr>`;
+    const editForm = state.editingScheduleId === schedule.id
+      ? `<tr><td colspan="6"><form class="schedule-edit-form" data-form="update-schedule" data-schedule-id="${escapeHtml(schedule.id)}">${scheduleFormFields(schedule)}<div class="schedule-edit-actions"><button class="button primary" type="submit">Salvar alterações</button><button class="button" type="button" data-action="cancel-schedule-edit">Cancelar</button></div></form></td></tr>`
+      : "";
+    return `<tr><td><strong>${escapeHtml(schedule.name)}</strong>${schedule.is_active ? "" : `<small class="table-subtext">Arquivada</small>`}</td><td>${escapeHtml(days)}</td><td>${escapeHtml(schedule.start_time.slice(0, 5))} — ${escapeHtml(schedule.end_time.slice(0, 5))}</td><td>${schedule.break_duration_minutes} min</td><td>${assigned}</td><td><div class="schedule-actions"><button class="button" type="button" data-action="edit-schedule" data-schedule-id="${escapeHtml(schedule.id)}">Editar</button><button class="button ${schedule.is_active ? "" : "subtle"}" type="button" data-action="${schedule.is_active ? "archive-schedule" : "restore-schedule"}" data-schedule-id="${escapeHtml(schedule.id)}">${schedule.is_active ? "Arquivar" : "Reativar"}</button></div></td></tr>${editForm}`;
   }).join("");
   return `${heading("Jornadas", "Cadastre horários reais e vincule-os aos colaboradores.")}
     <section class="card"><div class="card-heading"><div><h2>Nova jornada</h2><p>Os horários serão associados à empresa atual.</p></div></div>
       <form class="form-stack" data-form="create-schedule">
-        <div class="form-grid"><div class="field"><label for="schedule-name">Nome</label><input class="input" id="schedule-name" name="name" minlength="2" maxlength="80" required></div>
-          <div class="field"><label for="schedule-break">Intervalo (minutos)</label><input class="input" id="schedule-break" name="break_duration_minutes" type="number" min="0" max="300" value="60" required></div>
-          <div class="field"><label for="schedule-start">Entrada prevista</label><input class="input" id="schedule-start" name="start_time" type="time" value="09:00" required></div>
-          <div class="field"><label for="schedule-end">Saída prevista</label><input class="input" id="schedule-end" name="end_time" type="time" value="18:00" required></div>
-        </div>
-        <div class="field"><label>Dias de trabalho</label><div class="check-days">${["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((day, index) => `<label class="check-day"><input type="checkbox" name="working_days" value="${index}" ${index > 0 && index < 6 ? "checked" : ""}>${day}</label>`).join("")}</div></div>
+        ${scheduleFormFields()}
         ${authFeedback()}<button class="button primary" type="submit">Salvar jornada</button>
       </form>
     </section>
-    <section class="card table-card" style="margin-top:18px"><div class="table-heading"><div><h2>Jornadas cadastradas</h2><p>${state.schedules.length} jornada(s)</p></div></div>
-      <div class="table-wrap"><table><thead><tr><th>NOME</th><th>DIAS</th><th>HORÁRIO</th><th>INTERVALO</th><th>VÍNCULOS</th></tr></thead><tbody>${scheduleRows || `<tr><td colspan="5"><div class="empty-state">Ainda não há jornadas. Crie uma acima para vinculá-la à equipe.</div></td></tr>`}</tbody></table></div>
+    <section class="card table-card" style="margin-top:18px"><div class="table-heading"><div><h2>Jornadas cadastradas</h2><p>${state.schedules.filter((schedule) => schedule.is_active).length} ativas · ${state.schedules.filter((schedule) => !schedule.is_active).length} arquivadas</p></div></div>
+      <div class="table-wrap"><table><thead><tr><th>NOME</th><th>DIAS</th><th>HORÁRIO</th><th>INTERVALO</th><th>VÍNCULOS</th><th>AÇÕES</th></tr></thead><tbody>${scheduleRows || `<tr><td colspan="6"><div class="empty-state">Ainda não há jornadas. Crie uma acima para vinculá-la à equipe.</div></td></tr>`}</tbody></table></div>
     </section>`;
 }
 
@@ -1136,7 +1199,7 @@ async function revokeWhatsappLink(): Promise<void> {
 
 type TimesheetDay = {
   dateKey: string;
-  events: PunchEvent[];
+  events: TimesheetPunchEvent[];
   workedMinutes: number;
   status: string;
 };
@@ -1155,7 +1218,7 @@ function timesheetDays(): TimesheetDay[] {
   const month = Number(monthMatch[2]);
   const dayCount = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const currentDate = localDateKey(new Date(), timezone);
-  const eventsByDate = new Map<string, PunchEvent[]>();
+  const eventsByDate = new Map<string, TimesheetPunchEvent[]>();
   for (const event of state.timesheetEvents) {
     const dateKey = localDateKey(new Date(event.happened_at), timezone);
     const dayEvents = eventsByDate.get(dateKey) ?? [];
@@ -1194,7 +1257,28 @@ function dateLabelForKey(dateKey: string, timezone: string): string {
   }).format(new Date(`${dateKey}T12:00:00Z`));
 }
 
-function timesheetEventLabel(event: PunchEvent): string {
+function dateTimeLabel(value: string, timezone: string): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", timeZone: timezone,
+  }).format(new Date(value));
+}
+
+function localDateTimeInput(value: string, timezone: string): string {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(value));
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+
+function timesheetEventLabel(event: TimesheetPunchEvent): string {
   const label: Record<PunchType, string> = {
     entry: "Entrada",
     break_start: "Início intervalo",
@@ -1202,7 +1286,68 @@ function timesheetEventLabel(event: PunchEvent): string {
     exit: "Saída",
   };
   const source = event.source === "whatsapp" ? "WhatsApp" : event.source === "admin" ? "Admin" : "Web";
-  return `${label[event.event_type]} ${timeLabel(event.happened_at, state.company!.timezone)} (${source})`;
+  const adjusted = event.correction_id ? " · corrigido com aceite" : "";
+  return `${label[event.event_type]} ${timeLabel(event.happened_at, state.company!.timezone)} (${source}${adjusted})`;
+}
+
+function punchCorrectionForm(event: TimesheetPunchEvent): string {
+  return `<details class="correction-details"><summary>Solicitar correção</summary>
+    <form class="correction-form" data-form="propose-punch-correction" data-event-id="${escapeHtml(event.id)}">
+      <div class="field"><label>Tipo correto</label><select class="select" name="event_type" required>
+        <option value="entry" ${event.event_type === "entry" ? "selected" : ""}>Entrada</option>
+        <option value="break_start" ${event.event_type === "break_start" ? "selected" : ""}>Início do intervalo</option>
+        <option value="break_end" ${event.event_type === "break_end" ? "selected" : ""}>Retorno do intervalo</option>
+        <option value="exit" ${event.event_type === "exit" ? "selected" : ""}>Saída</option>
+      </select></div>
+      <div class="field"><label>Data e horário corretos</label><input class="input" type="datetime-local" name="local_happened_at" value="${escapeHtml(localDateTimeInput(event.happened_at, state.company!.timezone))}" required></div>
+      <div class="field"><label>Motivo da correção</label><textarea class="input" name="reason" minlength="5" maxlength="500" required></textarea></div>
+      <button class="button subtle" type="submit">Enviar para aceite do colaborador</button>
+    </form>
+  </details>`;
+}
+
+function timesheetCorrectionsView(member: Membership): string {
+  const corrections = state.timesheetCorrections;
+  if (!corrections.length) return "";
+  const isEmployee = member.user_id === state.user?.id;
+  const statusLabels = {
+    pending: ["Aguardando aceite", "orange"],
+    accepted: ["Aceita", "green"],
+    rejected: ["Rejeitada", "red"],
+  } as const;
+  const rows = corrections.map((correction) => {
+    const [status, color] = statusLabels[correction.status];
+    const changedAt = `${eventName(correction.original_event_type)} ${dateTimeLabel(correction.original_happened_at, state.company!.timezone)} → ${eventName(correction.proposed_event_type)} ${dateTimeLabel(correction.proposed_happened_at, state.company!.timezone)}`;
+    const decisionActions = isEmployee && correction.status === "pending" && correction.proposed_by !== state.user?.id
+      ? `<div class="correction-decisions"><button class="button primary" type="button" data-correction-decision="accepted" data-correction-id="${escapeHtml(correction.id)}">Aceitar alteração</button><button class="button" type="button" data-correction-decision="rejected" data-correction-id="${escapeHtml(correction.id)}">Rejeitar</button></div>`
+      : isEmployee && correction.status === "pending"
+        ? `<small>Outra pessoa administradora deve registrar esta proposta para que você possa analisá-la.</small>`
+        : "";
+    return `<article class="correction-item"><div class="correction-item-heading"><strong>${escapeHtml(changedAt)}</strong>${pill(status, color)}</div><p>${escapeHtml(correction.reason)}</p>${correction.employee_response ? `<small>Resposta: ${escapeHtml(correction.employee_response)}</small>` : ""}${decisionActions}</article>`;
+  }).join("");
+  return `<section class="card correction-review"><div class="card-heading"><div><h2>Solicitações de correção</h2><p>O registro original não é apagado. Uma alteração só entra no espelho após o aceite do colaborador.</p></div></div>${rows}</section>`;
+}
+
+function timesheetSignatureView(member: Membership): string {
+  const latest = [...state.timesheetSignatures].sort((a, b) => b.signed_at.localeCompare(a.signed_at))[0];
+  const current = Boolean(latest && latest.content_hash === state.timesheetFingerprint);
+  const isOwnAccount = member.user_id === state.user?.id;
+  const currentMonth = localDateKey(new Date(), state.company!.timezone).slice(0, 7);
+  const isClosedMonth = state.timesheetMonth < currentMonth;
+  const hasPendingCorrections = state.timesheetCorrections.some((correction) => correction.status === "pending");
+  const status = current
+    ? `<span class="pill green">Espelho aceito</span><p>Aceito em ${escapeHtml(new Date(latest.signed_at).toLocaleString("pt-BR"))}. O registro está vinculado ao conteúdo desta versão.</p><small>Versão: SHA-256 ${escapeHtml(latest.content_hash)}</small>`
+    : latest
+      ? `<span class="pill orange">Espelho atualizado após o aceite</span><p>Último aceite em ${escapeHtml(new Date(latest.signed_at).toLocaleString("pt-BR"))}. Revise a versão atual para registrar um novo aceite.</p><small>Versão anterior: SHA-256 ${escapeHtml(latest.content_hash)}</small>`
+      : `<span class="pill gray">Aguardando aceite</span><p>O aceite ficará vinculado à conta autenticada, à data/hora e à versão do relatório.</p>`;
+  const signButton = isOwnAccount && isClosedMonth && hasPendingCorrections
+    ? `<p class="photo-help">Resolva as solicitações de correção pendentes antes de aceitar o espelho.</p>`
+    : isOwnAccount && isClosedMonth && !current
+    ? `<button class="button primary" type="button" data-action="sign-timesheet">Confirmar meu aceite</button>`
+    : isOwnAccount && !isClosedMonth && !current
+      ? `<p class="photo-help">O aceite fica disponível após o encerramento do mês.</p>`
+      : "";
+  return `<section class="card timesheet-signature"><div class="card-heading"><div><h2>Aceite do espelho</h2><p>Este aceite eletrônico simples não é uma assinatura ICP-Brasil nem substitui orientação trabalhista.</p></div></div><div class="signature-status">${status}</div>${signButton}</section>`;
 }
 
 function timesheetView(): string {
@@ -1214,8 +1359,8 @@ function timesheetView(): string {
   const days = timesheetDays();
   const events = days.reduce((total, day) => total + day.events.length, 0);
   const minutes = days.reduce((total, day) => total + day.workedMinutes, 0);
-  const employeeOptions = state.members.filter((item) => item.role === "employee").map((item) =>
-    `<option value="${escapeHtml(item.id)}" ${item.id === state.timesheetMemberId ? "selected" : ""}>${escapeHtml(item.full_name)}</option>`,
+  const employeeOptions = state.members.filter((item) => item.status === "active").map((item) =>
+    `<option value="${escapeHtml(item.id)}" ${item.id === state.timesheetMemberId ? "selected" : ""}>${escapeHtml(item.full_name)}${item.role === "admin" ? " (Administração)" : ""}</option>`,
   ).join("");
   const filter = `<section class="card timesheet-filters">
     <div class="field"><label for="timesheet-month">Mês de referência</label><input class="input" id="timesheet-month" type="month" value="${escapeHtml(state.timesheetMonth)}" data-action="timesheet-month"></div>
@@ -1231,10 +1376,10 @@ function timesheetView(): string {
         : `<section class="card timesheet-report" id="timesheet-report">
           <div class="timesheet-report-heading"><div class="brand-name">GISP <span>Dot</span></div><div><h2>Espelho mensal de ponto</h2><p>${escapeHtml(state.company?.name ?? "")} · ${escapeHtml(member.full_name)} · ${escapeHtml(state.timesheetMonth)}</p></div></div>
           <div class="grid metrics timesheet-metrics">${metric("Horas apuradas", durationLabel(minutes), "Soma das jornadas registradas", "clock")}${metric("Dias com marcações", String(days.filter((day) => day.events.length).length), "Dias do mês com pelo menos um evento", "check")}${metric("Marcações", String(events), "Eventos armazenados no sistema", "chart")}</div>
-          <div class="table-wrap timesheet-table-wrap"><table class="timesheet-table"><thead><tr><th>DATA</th><th>MARCAÇÕES REGISTRADAS</th><th>TEMPO APURADO</th><th>SITUAÇÃO</th></tr></thead><tbody>${days.map((day) => `<tr><td>${escapeHtml(dateLabelForKey(day.dateKey, state.company!.timezone))}</td><td>${day.events.length ? day.events.map((event) => `<span class="timesheet-event">${escapeHtml(timesheetEventLabel(event))}</span>`).join("") : "—"}</td><td>${day.events.length ? escapeHtml(durationLabel(day.workedMinutes)) : "—"}</td><td>${escapeHtml(day.status)}</td></tr>`).join("")}</tbody><tfoot><tr><th colspan="2">Total do período</th><th>${escapeHtml(durationLabel(minutes))}</th><th>${events} marcação(ões)</th></tr></tfoot></table></div>
-          <p class="timesheet-disclaimer">Relatório informativo gerado a partir das marcações registradas. Não inclui ajustes manuais, ciência/assinatura ou fechamento de ponto e não substitui documento trabalhista validado.</p>
+          <div class="table-wrap timesheet-table-wrap"><table class="timesheet-table"><thead><tr><th>DATA</th><th>MARCAÇÕES REGISTRADAS</th><th>TEMPO APURADO</th><th>SITUAÇÃO</th></tr></thead><tbody>${days.map((day) => `<tr><td>${escapeHtml(dateLabelForKey(day.dateKey, state.company!.timezone))}</td><td>${day.events.length ? day.events.map((event) => `<div class="timesheet-event"><span>${escapeHtml(timesheetEventLabel(event))}</span>${isAdmin && !state.timesheetCorrections.some((correction) => correction.punch_event_id === event.id && correction.status === "pending") ? punchCorrectionForm(event) : ""}</div>`).join("") : "—"}</td><td>${day.events.length ? escapeHtml(durationLabel(day.workedMinutes)) : "—"}</td><td>${escapeHtml(day.status)}</td></tr>`).join("")}</tbody><tfoot><tr><th colspan="2">Total do período</th><th>${escapeHtml(durationLabel(minutes))}</th><th>${events} marcação(ões)</th></tr></tfoot></table></div>
+          <p class="timesheet-disclaimer">Relatório informativo gerado a partir das marcações registradas e das correções aceitas. O aceite eletrônico simples não equivale a assinatura certificada nem substitui documento trabalhista validado.</p>
         </section>`;
-  return `${heading("Espelho de ponto", "Consulte o resumo mensal das marcações da empresa, por colaborador.")}${filter}${state.timesheetError && !member ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>` : ""}${report}`;
+  return `${heading("Espelho de ponto", "Consulte o resumo mensal das marcações da empresa, por colaborador.")}${filter}${state.timesheetError && !member ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>` : ""}${report}${member && !state.timesheetLoading && !state.timesheetError ? `${member.user_id === state.user?.id || isAdmin ? timesheetSignatureView(member) : ""}${timesheetCorrectionsView(member)}` : ""}`;
 }
 
 async function loadTimesheet(): Promise<void> {
@@ -1244,6 +1389,9 @@ async function loadTimesheet(): Promise<void> {
   }
   if (state.selectedMembership?.role === "admin" && !state.timesheetMemberId) {
     state.timesheetEvents = [];
+    state.timesheetCorrections = [];
+    state.timesheetSignatures = [];
+    state.timesheetFingerprint = "";
     state.timesheetLoading = false;
     state.timesheetError = "";
     renderWorkspace();
@@ -1253,6 +1401,9 @@ async function loadTimesheet(): Promise<void> {
   const range = monthRange(state.timesheetMonth, state.company.timezone);
   if (!member || !range) {
     state.timesheetEvents = [];
+    state.timesheetCorrections = [];
+    state.timesheetSignatures = [];
+    state.timesheetFingerprint = "";
     state.timesheetLoading = false;
     state.timesheetError = "Selecione um mês e colaborador válidos.";
     renderWorkspace();
@@ -1262,20 +1413,38 @@ async function loadTimesheet(): Promise<void> {
   state.timesheetError = "";
   renderWorkspace();
   const [start, end] = range;
-  let query = supabase.from("punch_events")
-    .select("id,company_id,member_id,event_type,source,happened_at,latitude,longitude,accuracy_meters,location_status")
-    .eq("company_id", state.company.id)
-    .gte("happened_at", start)
-    .lt("happened_at", end)
-    .order("happened_at");
-  if (state.selectedMembership?.role === "admin") query = query.eq("member_id", member.id);
-  const { data, error } = await query;
+  const monthStart = `${state.timesheetMonth}-01`;
+  const [eventsResult, correctionsResult, signaturesResult, fingerprintResult] = await Promise.all([
+    supabase.rpc("get_effective_punch_events", {
+      p_company_id: state.company.id,
+      p_member_id: state.selectedMembership?.role === "admin" ? member.id : null,
+      p_start: start,
+      p_end: end,
+    }),
+    supabase.from("punch_corrections")
+      .select("id,company_id,member_id,punch_event_id,original_event_type,original_happened_at,proposed_event_type,proposed_happened_at,reason,status,proposed_by,created_at,decided_at,employee_response")
+      .eq("company_id", state.company.id)
+      .eq("member_id", member.id)
+      .or(`and(original_happened_at.gte.${start},original_happened_at.lt.${end}),and(proposed_happened_at.gte.${start},proposed_happened_at.lt.${end})`)
+      .order("created_at", { ascending: false }),
+    supabase.from("timesheet_signatures")
+      .select("id,member_id,month_start,content_hash,signed_at")
+      .eq("company_id", state.company.id)
+      .eq("member_id", member.id)
+      .eq("month_start", monthStart)
+      .order("signed_at", { ascending: false }),
+    supabase.rpc("get_timesheet_fingerprint", { p_member_id: member.id, p_month_start: monthStart }),
+  ]);
   state.timesheetLoading = false;
+  const error = eventsResult.error ?? correctionsResult.error ?? signaturesResult.error ?? fingerprintResult.error;
   if (error) {
-    console.error("Could not load monthly punch events", error);
+    console.error("Could not load monthly timesheet data", error);
     state.timesheetError = "Não foi possível carregar o espelho de ponto deste mês.";
   } else {
-    state.timesheetEvents = data as PunchEvent[];
+    state.timesheetEvents = eventsResult.data as TimesheetPunchEvent[];
+    state.timesheetCorrections = correctionsResult.data as PunchCorrection[];
+    state.timesheetSignatures = signaturesResult.data as TimesheetSignature[];
+    state.timesheetFingerprint = fingerprintResult.data as string;
   }
   renderWorkspace();
 }
@@ -1613,7 +1782,11 @@ async function loadWorkspace(membership: Membership): Promise<void> {
     state.timesheetMonth = "";
     state.timesheetMemberId = "";
     state.timesheetEvents = [];
+    state.timesheetCorrections = [];
+    state.timesheetSignatures = [];
+    state.timesheetFingerprint = "";
     state.timesheetError = "";
+    state.editingScheduleId = null;
     state.whatsappLinkStatus = null;
     state.whatsappLinkCode = null;
   }
@@ -1682,12 +1855,14 @@ async function loadWorkspace(membership: Membership): Promise<void> {
     }
   }
   const [start, end] = dayRange(state.company.timezone);
-  const eventsResult = await supabase.from("punch_events")
-    .select("id,company_id,member_id,event_type,source,happened_at,latitude,longitude,accuracy_meters,location_status")
-    .eq("company_id", membership.company_id)
-    .gte("happened_at", start)
-    .lt("happened_at", end)
-    .order("happened_at");
+  const eventsResult = state.company.status === "active"
+    ? await supabase.rpc("get_effective_punch_events", {
+      p_company_id: membership.company_id,
+      p_member_id: membership.role === "admin" ? null : membership.id,
+      p_start: start,
+      p_end: end,
+    })
+    : { data: [], error: null };
   if (eventsResult.error) {
     console.error("Could not load today's punch events", eventsResult.error);
     state.loading = false;
@@ -1734,6 +1909,11 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
     state.employeeCompensation = [];
     state.schedules = [];
     state.events = [];
+    state.editingScheduleId = null;
+    state.timesheetEvents = [];
+    state.timesheetCorrections = [];
+    state.timesheetSignatures = [];
+    state.timesheetFingerprint = "";
   }
   state.user = user;
   state.needsInitialPassword = Boolean(user.user_metadata?.gisp_password_setup);
@@ -1962,6 +2142,75 @@ function setFormBusy(form: HTMLFormElement, busy: boolean): void {
   }
 }
 
+async function setScheduleActive(scheduleId: string, isActive: boolean): Promise<void> {
+  if (!supabase || !state.company || state.selectedMembership?.role !== "admin") return;
+  const schedule = state.schedules.find((item) => item.id === scheduleId);
+  if (!schedule) {
+    feedback("A jornada selecionada não foi encontrada. Atualize a página e tente novamente.", "error");
+    return;
+  }
+  const confirmation = isActive
+    ? `Reativar a jornada “${schedule.name}” e permitir novos vínculos?`
+    : `Arquivar a jornada “${schedule.name}”? Os vínculos atuais e o histórico serão preservados.`;
+  if (!window.confirm(confirmation)) return;
+  const { error } = await supabase.from("work_schedules")
+    .update({ is_active: isActive })
+    .eq("company_id", state.company.id)
+    .eq("id", scheduleId);
+  if (error) {
+    console.error("Could not change schedule status", error);
+    feedback(errorText(error, "Não foi possível atualizar o status da jornada."), "error");
+    return;
+  }
+  state.editingScheduleId = null;
+  await refreshWorkspace();
+  showToast(isActive ? "Jornada reativada." : "Jornada arquivada.");
+}
+
+async function reviewPunchCorrection(correctionId: string, decision: "accepted" | "rejected"): Promise<void> {
+  if (!supabase || !state.user) return;
+  const label = decision === "accepted" ? "aceitar a correção" : "rejeitar a correção";
+  if (!window.confirm(`Confirmar ${label}? ${decision === "accepted" ? "O espelho passará a usar a marcação corrigida." : "O registro original será mantido."}`)) return;
+  const response = decision === "rejected"
+    ? window.prompt("Se desejar, informe o motivo da rejeição (opcional, até 500 caracteres):")
+    : null;
+  if (decision === "rejected" && response === null) return;
+  const { error } = await supabase.rpc("review_punch_correction", {
+    p_correction_id: correctionId,
+    p_decision: decision,
+    p_response: response,
+  });
+  if (error) {
+    console.error("Could not review punch correction", error);
+    feedback(errorText(error, "Não foi possível registrar sua decisão."), "error");
+    return;
+  }
+  await loadTimesheet();
+  showToast(decision === "accepted" ? "Correção aceita e registrada no espelho." : "Correção rejeitada; o registro original foi mantido.");
+}
+
+async function signMonthlyTimesheet(): Promise<void> {
+  if (!supabase) return;
+  const member = timesheetMember();
+  if (!member || member.user_id !== state.user?.id) {
+    feedback("Somente o próprio colaborador pode registrar o aceite do espelho.", "error");
+    return;
+  }
+  if (!window.confirm("Confirmo que revisei este espelho mensal e registro meu aceite eletrônico para a versão exibida. Este aceite não é uma assinatura ICP-Brasil.")) return;
+  const { error } = await supabase.rpc("acknowledge_monthly_timesheet", {
+    p_member_id: member.id,
+    p_month_start: `${state.timesheetMonth}-01`,
+    p_expected_fingerprint: state.timesheetFingerprint,
+  });
+  if (error) {
+    console.error("Could not sign monthly timesheet", error);
+    feedback(errorText(error, "Não foi possível registrar o aceite do espelho."), "error");
+    return;
+  }
+  await loadTimesheet();
+  showToast("Aceite do espelho registrado.");
+}
+
 async function handleForm(form: HTMLFormElement): Promise<void> {
   if (!supabase) return;
   const formType = form.dataset.form;
@@ -2128,6 +2377,42 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       navigateToView("schedules");
       await refreshWorkspace();
       feedback("Jornada cadastrada.");
+      return;
+    }
+    if (formType === "update-schedule") {
+      if (!state.company || state.selectedMembership?.role !== "admin") throw new Error("Somente administradores podem editar jornadas.");
+      const scheduleId = form.dataset.scheduleId;
+      if (!scheduleId || !state.schedules.some((schedule) => schedule.id === scheduleId)) {
+        throw new Error("A jornada selecionada não foi encontrada. Atualize a página e tente novamente.");
+      }
+      const workingDays = [...new Set(values.getAll("working_days").map(Number))];
+      if (!workingDays.length) throw new Error("Selecione ao menos um dia de trabalho.");
+      const { error } = await supabase.from("work_schedules").update({
+        name: String(values.get("name")).trim(),
+        start_time: String(values.get("start_time")),
+        end_time: String(values.get("end_time")),
+        break_duration_minutes: Number(values.get("break_duration_minutes")),
+        working_days: workingDays,
+      }).eq("company_id", state.company.id).eq("id", scheduleId);
+      if (error) throw error;
+      state.editingScheduleId = null;
+      await refreshWorkspace();
+      showToast("Jornada atualizada.");
+      return;
+    }
+    if (formType === "propose-punch-correction") {
+      const eventId = form.dataset.eventId;
+      if (!eventId || state.selectedMembership?.role !== "admin") throw new Error("Somente administradores podem propor correções.");
+      const { error } = await supabase.rpc("propose_punch_correction", {
+        p_punch_event_id: eventId,
+        p_event_type: String(values.get("event_type")),
+        p_local_happened_at: String(values.get("local_happened_at")),
+        p_reason: String(values.get("reason")).trim(),
+      });
+      if (error) throw error;
+      await loadTimesheet();
+      showToast("Solicitação enviada ao colaborador para aceite.");
+      return;
     }
     if (formType === "save-employee-profile" || formType === "save-employee-compensation") {
       const memberId = form.dataset.memberId;
@@ -2323,6 +2608,26 @@ root.addEventListener("submit", (event) => {
 
 root.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
+  const correctionDecision = target.closest<HTMLElement>("[data-correction-decision]");
+  if (correctionDecision?.dataset.correctionId && state.selectedMembership?.user_id === state.user?.id) {
+    const decision = correctionDecision.dataset.correctionDecision;
+    if (decision === "accepted" || decision === "rejected") {
+      void reviewPunchCorrection(correctionDecision.dataset.correctionId, decision);
+    }
+    return;
+  }
+  const scheduleAction = target.closest<HTMLElement>("[data-action][data-schedule-id]");
+  if (scheduleAction?.dataset.scheduleId && state.selectedMembership?.role === "admin") {
+    if (scheduleAction.dataset.action === "edit-schedule") {
+      state.editingScheduleId = scheduleAction.dataset.scheduleId;
+      renderWorkspace();
+    } else if (scheduleAction.dataset.action === "archive-schedule") {
+      void setScheduleActive(scheduleAction.dataset.scheduleId, false);
+    } else if (scheduleAction.dataset.action === "restore-schedule") {
+      void setScheduleActive(scheduleAction.dataset.scheduleId, true);
+    }
+    return;
+  }
   const removeBadge = target.closest<HTMLElement>("[data-remove-badge]")?.dataset.removeBadge;
   if (removeBadge) {
     void removeBadgePhoto(removeBadge);
@@ -2425,6 +2730,11 @@ root.addEventListener("click", (event) => {
     window.print();
   } else if (action === "download-timesheet") {
     downloadTimesheetCsv();
+  } else if (action === "sign-timesheet") {
+    void signMonthlyTimesheet();
+  } else if (action === "cancel-schedule-edit") {
+    state.editingScheduleId = null;
+    renderWorkspace();
   }
   const punch = target.closest<HTMLElement>("[data-punch]")?.dataset.punch as PunchType | undefined;
   if (punch) void registerPunch(punch);
@@ -2522,6 +2832,11 @@ async function start(): Promise<void> {
         state.employeeCompensation = [];
         state.schedules = [];
         state.events = [];
+        state.editingScheduleId = null;
+        state.timesheetEvents = [];
+        state.timesheetCorrections = [];
+        state.timesheetSignatures = [];
+        state.timesheetFingerprint = "";
         state.isPlatformSuperadmin = false;
         state.platformCompanies = [];
         state.platformConfig = { base_url: "", token_configured: false };

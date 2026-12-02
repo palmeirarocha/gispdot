@@ -105,7 +105,13 @@ Superadmins podem suspender ou reativar empresas. A suspensão bloqueia o regist
 
 ### Espelho mensal de ponto
 
-O colaborador consulta o próprio espelho mensal; administradores escolhem um colaborador da empresa. O relatório lista as marcações originais, total de tempo apurado e situações incompletas, com exportação CSV e impressão/salvamento em PDF pelo navegador. É informativo: não possui assinatura, ajuste manual ou fechamento mensal e não substitui o documento trabalhista oficial validado.
+O colaborador consulta o próprio espelho mensal; administradores escolhem qualquer colaborador ativo, inclusive para consultar o estado do aceite. O relatório aplica somente correções aceitas pelo colaborador, com exportação CSV e impressão/salvamento em PDF. Administradores editam e arquivam jornadas; arquivar preserva os vínculos atuais e o histórico, mas impede novos vínculos. Jornadas arquivadas podem ser reativadas.
+
+Para corrigir uma marcação, o administrador envia uma proposta com tipo, data/hora e justificativa. O colaborador aceita ou rejeita pelo próprio acesso. A marcação original permanece imutável; a correção só altera o espelho depois do aceite, e cada proposta/decisão fica registrada. Se rejeitada ou sem resposta, a marcação original continua valendo.
+
+Após o fechamento do mês, o próprio colaborador pode confirmar o aceite eletrônico simples do espelho. O registro inclui usuário autenticado, data/hora, hash e cópia dos eventos daquela versão. Se correções aceitas alterarem o conteúdo depois, o aceite anterior permanece no histórico como versão anterior e o colaborador precisa revisar e aceitar novamente. Esse aceite não é assinatura ICP-Brasil, não certifica identidade fora da conta autenticada e não substitui validação jurídica, documento trabalhista oficial ou orientação de RH.
+
+A migração `20261202163000_add_schedule_editing_and_timesheet_acceptance.sql` precisa ser aplicada no Supabase antes de publicar a versão correspondente do frontend. A aplicação não altera nem exclui eventos originais de ponto.
 
 O diretório `supabase/` e o arquivo `supabase/config.toml` devem estar presentes no repositório. O CLI guarda o vínculo local do projeto em arquivos temporários ignorados pelo Git; não adicione esses arquivos nem credenciais ao commit.
 
@@ -132,4 +138,4 @@ Use a URL e a chave publicável do projeto Supabase. Depois de criar o endereço
 
 As coordenadas são uma referência fornecida pelo navegador e podem ser imprecisas ou falsificadas; não são prova antifraude nem rastreamento contínuo. A pessoa precisa permitir geolocalização no navegador e o site deve estar em HTTPS (localhost também é aceito para desenvolvimento). O mapa abre externamente no OpenStreetMap.
 
-A integração WhatsApp/Uazapi registra eventos de ponto com a origem identificada e sem geolocalização. Ajustes auditáveis de ponto, regras completas de banco de horas e relatórios legais também não estão implementados. Defina acesso e retenção dos dados pessoais e valide requisitos trabalhistas e de LGPD antes de usar para controle oficial de jornada.
+A integração WhatsApp/Uazapi registra eventos de ponto com a origem identificada e sem geolocalização. Correções de marcação são propostas e dependem do aceite do colaborador; o sistema não implementa decisão administrativa sobre correções rejeitadas, assinatura certificada ICP-Brasil, regras completas de banco de horas ou relatórios legais. Defina acesso e retenção dos dados pessoais e valide requisitos trabalhistas e de LGPD antes de usar para controle oficial de jornada.
