@@ -426,6 +426,11 @@ function isPlatformDashboard(): boolean {
   return state.isPlatformSuperadmin && state.view === "platform";
 }
 
+function canManageOccurrences(): boolean {
+  return Boolean(state.selectedMembership)
+    && (state.selectedMembership?.role === "admin" || state.isPlatformSuperadmin);
+}
+
 function protectAutofill(): void {
   for (const form of root.querySelectorAll<HTMLFormElement>("form[data-form]")) {
     const formType = form.dataset.form;
@@ -696,7 +701,8 @@ function renderShell(content: string): void {
   const title = navItems.find((item) => item.id === state.view)?.label ?? "Visão geral";
   const companyNavItems = isAdmin
     ? navItems
-    : navItems.filter((item) => ["overview", "timesheet", "adjustments", "whatsapp", "profile"].includes(item.id));
+    : navItems.filter((item) => ["overview", "timesheet", "whatsapp", "profile"].includes(item.id)
+      || (item.id === "adjustments" && canManageOccurrences()));
   const companyOptions = state.memberships.length > 1
     ? `<select class="select company-select" aria-label="Selecionar empresa" data-action="switch-company">${state.memberships.map((item) => {
       const company = (item as Membership & { company?: Company }).company;
@@ -2081,8 +2087,9 @@ function renderWorkspace(): void {
     adjustments: adjustmentsView,
     platform: platformWorkspace,
   };
-  const content = !isAdmin && state.view !== "overview" && state.view !== "profile" && state.view !== "timesheet"
-    && state.view !== "adjustments" && state.view !== "whatsapp"
+  const canViewEmployeePage = ["overview", "profile", "timesheet", "whatsapp"].includes(state.view)
+    || (state.view === "adjustments" && canManageOccurrences());
+  const content = !isAdmin && !canViewEmployeePage
     ? employeeOverview()
     : views[state.view]();
   renderShell(content);
@@ -2344,7 +2351,8 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
   if (routeFromPath(window.location.pathname).kind === "onboarding") {
     navigateToView("overview", true);
   }
-  if (selected.role !== "admin" && !["overview", "profile", "timesheet", "adjustments", "whatsapp"].includes(state.view)) {
+  if (selected.role !== "admin" && !["overview", "profile", "timesheet", "whatsapp"].includes(state.view)
+    && !(state.view === "adjustments" && canManageOccurrences())) {
     state.profileMemberId = null;
     navigateToView("overview", true);
   }
@@ -3230,7 +3238,9 @@ function handleBrowserNavigation(): void {
   if (
     route.kind === "view"
     && state.selectedMembership?.role !== "admin"
-    && !["overview", "profile", "timesheet", "adjustments", "whatsapp"].includes(route.view)
+    && !["overview", "profile", "timesheet", "whatsapp"].includes(route.view)
+    && !(route.view === "adjustments" && canManageOccurrences())
+    && !(route.view === "platform" && state.isPlatformSuperadmin)
   ) {
     state.profileMemberId = null;
     navigateToView("overview", true);
@@ -3323,7 +3333,7 @@ root.addEventListener("click", (event) => {
     || (viewButton.dataset.view === "overview" && state.isPlatformSuperadmin)
     || viewButton.dataset.view === "profile"
     || viewButton.dataset.view === "timesheet"
-    || viewButton.dataset.view === "adjustments"
+    || (viewButton.dataset.view === "adjustments" && canManageOccurrences())
     || viewButton.dataset.view === "whatsapp"
     || (viewButton.dataset.view === "platform" && state.isPlatformSuperadmin)
   )) {
