@@ -281,7 +281,7 @@ const viewPaths: Record<View, string> = {
   profile: "/perfil",
   timesheet: "/espelho-de-ponto",
   adjustments: "/ajustes-de-ponto",
-  platform: "/painel",
+  platform: "/administracao-global",
 };
 
 const legacyPathAliases: Record<string, string> = {
@@ -300,8 +300,8 @@ const legacyPathAliases: Record<string, string> = {
   "/profile": "/perfil",
   "/timesheet": "/espelho-de-ponto",
   "/attendance-adjustments": "/ajustes-de-ponto",
-  "/platform": "/painel",
-  "/admin-global": "/painel",
+  "/platform": "/administracao-global",
+  "/admin-global": "/administracao-global",
 };
 
 function routeFromPath(pathname: string): Route {
@@ -318,6 +318,7 @@ function routeFromPath(pathname: string): Route {
     "/dashboard": "overview",
     "/painel-empresa": "overview",
     "/company-dashboard": "overview",
+    "/administracao-global": "platform",
     "/colaboradores": "team",
     "/employees": "team",
     "/team": "team",
@@ -333,7 +334,6 @@ function routeFromPath(pathname: string): Route {
     "/timesheet": "timesheet",
     "/ajustes-de-ponto": "adjustments",
     "/attendance-adjustments": "adjustments",
-    "/admin-global": "platform",
     "/platform": "platform",
   };
   return routes[path] ? { kind: "view", view: routes[path] } : { kind: "root" };
@@ -362,8 +362,8 @@ function companyDashboardPath(companyId = state.selectedMembership?.company_id):
 
 function canonicalizeCompanyDashboardPath(): boolean {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
-  if (path !== "/painel-empresa" || !state.selectedMembership) return false;
-  setBrowserRoute(companyDashboardPath(state.selectedMembership.company_id), true);
+  if (path !== "/painel-empresa") return false;
+  setBrowserRoute(companyDashboardPath(state.selectedMembership?.company_id), true);
   return true;
 }
 
@@ -423,9 +423,7 @@ function loginRedirectPath(): string {
 }
 
 function isPlatformDashboard(): boolean {
-  return state.isPlatformSuperadmin
-    && (state.view === "platform" || !state.selectedMembership
-      || !new URLSearchParams(window.location.search).has("empresa"));
+  return state.isPlatformSuperadmin && state.view === "platform";
 }
 
 function protectAutofill(): void {
@@ -704,18 +702,18 @@ function renderShell(content: string): void {
       const company = (item as Membership & { company?: Company }).company;
       return `<option value="${escapeHtml(item.company_id)}" ${item.company_id === state.company?.id ? "selected" : ""}>${escapeHtml(company?.name ?? item.company_id)}</option>`;
     }).join("")}</select>`
-    : `<span class="breadcrumb">${escapeHtml(state.company?.name ?? "")}</span>`;
+    : `<span class="breadcrumb">${escapeHtml(state.company?.name ?? (state.isPlatformSuperadmin ? "GISP Dot" : ""))}</span>`;
   root.innerHTML = `<div class="app-shell">
     <aside class="sidebar ${state.menuOpen ? "open" : ""}" id="sidebar">
       ${brand()}
-      <p class="nav-label">${isAdmin ? "Menu principal" : "Meu espaço"}</p>
+      <p class="nav-label">${isAdmin || (!membership && state.isPlatformSuperadmin) ? "Menu principal" : "Meu espaço"}</p>
       <nav class="nav-list" aria-label="Navegação principal">
         ${companyNavItems.map(navButton).join("")}
         ${state.isPlatformSuperadmin ? navButton({ id: "platform", label: "Administração global", symbol: "shield" }) : ""}
       </nav>
       <div class="sidebar-spacer"></div>
       <div class="sidebar-bottom"><div class="sidebar-divider"></div>
-        <div class="profile-row">${avatarMarkup(membership?.full_name ?? "GISP Dot", membership?.badgePhotoUrl)}<div class="user-info"><strong>${escapeHtml(membership?.full_name ?? "")}</strong><small>${isAdmin ? "Administradora" : "Colaboradora"}</small></div>
+        <div class="profile-row">${avatarMarkup(membership?.full_name ?? "GISP Dot", membership?.badgePhotoUrl)}<div class="user-info"><strong>${escapeHtml(membership?.full_name ?? (state.isPlatformSuperadmin ? "Superadmin" : ""))}</strong><small>${state.isPlatformSuperadmin && !membership ? "Superadmin" : isAdmin ? "Administradora" : "Colaboradora"}</small></div>
           <button type="button" class="icon-button" title="Sair da conta" aria-label="Sair da conta" data-action="signout">${icon.logout}</button>
         </div>
       </div>
@@ -1839,7 +1837,7 @@ function platformWorkspace(): string {
     ? `<span class="pill green">Token configurado</span>`
     : `<span class="pill orange">Não configurado</span>`;
   return `<div class="platform-header"><div><div class="eyebrow">Administração da plataforma</div><h1>Superadmin</h1><p class="subtitle">Configuração global do GISP Dot e gestão das empresas.</p></div>
-    <div class="platform-actions">${state.selectedMembership ? `<button class="button" type="button" data-action="back-to-company">Voltar para empresa</button>` : ""}<button class="icon-button" type="button" aria-label="Sair da conta" title="Sair da conta" data-action="signout">${icon.logout}</button></div>
+    <div class="platform-actions"><button class="button" type="button" data-action="back-to-dashboard">Voltar ao painel</button><button class="icon-button" type="button" aria-label="Sair da conta" title="Sair da conta" data-action="signout">${icon.logout}</button></div>
   </div>
   ${state.feedback ? `<div class="alert ${state.feedbackType}" style="margin-bottom:16px">${escapeHtml(state.feedback)}</div>` : ""}
   <section class="card"><div class="card-heading"><div><h2>Conexão global Uazapi</h2><p>Token administrativo armazenado criptografado no servidor; ele nunca é retornado à interface.</p></div>${configStatus}</div>
@@ -2055,6 +2053,11 @@ function renderWorkspace(): void {
     return;
   }
   if (!state.selectedMembership || !state.company) {
+    if (state.isPlatformSuperadmin) {
+      renderShell(`<section class="page-heading"><div><div class="eyebrow">Dashboard</div><h1>Visão geral</h1><p class="subtitle">Acompanhe sua área de trabalho e acesse a administração da plataforma quando necessário.</p></div></section>
+        <section class="card"><div class="card-heading"><div><h2>Bem-vindo ao GISP Dot</h2><p>Para consultar empresas, configurar a integração Uazapi ou gerenciar o sistema, acesse a área exclusiva de administração global.</p></div><button class="button primary" type="button" data-view="platform">Abrir administração global</button></div></section>`);
+      return;
+    }
     renderOnboarding();
     return;
   }
@@ -2299,11 +2302,14 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
     state.employeeCompensation = [];
     state.loading = false;
     if (state.isPlatformSuperadmin) {
-      setBrowserRoute("/painel", true);
       if (state.view !== "overview" && state.view !== "platform") {
         navigateToView("overview", true);
       }
-      await loadPlatformWorkspace();
+      if (isPlatformDashboard()) {
+        await loadPlatformWorkspace();
+      } else {
+        renderWorkspace();
+      }
       return;
     }
     navigateToView("overview", true);
@@ -3314,6 +3320,7 @@ root.addEventListener("click", (event) => {
   const viewButton = target.closest<HTMLElement>("[data-view]");
   if (viewButton && (
     state.selectedMembership?.role === "admin"
+    || (viewButton.dataset.view === "overview" && state.isPlatformSuperadmin)
     || viewButton.dataset.view === "profile"
     || viewButton.dataset.view === "timesheet"
     || viewButton.dataset.view === "adjustments"
@@ -3398,9 +3405,11 @@ root.addEventListener("click", (event) => {
     void createWhatsappLinkCode();
   } else if (action === "revoke-whatsapp-link") {
     void revokeWhatsappLink();
-  } else if (action === "back-to-company" && state.selectedMembership) {
+  } else if (action === "back-to-dashboard" && state.isPlatformSuperadmin) {
     state.view = "overview";
-    setBrowserRoute(companyDashboardPath(state.selectedMembership.company_id));
+    setBrowserRoute(state.selectedMembership
+      ? companyDashboardPath(state.selectedMembership.company_id)
+      : "/painel");
     clearFeedback();
     renderWorkspace();
   } else if (action === "print-timesheet") {
