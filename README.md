@@ -21,7 +21,7 @@ Use `--remote` para aplicar as migrações ao projeto Supabase vinculado. Sem es
 
 Abra o endereço local mostrado pelo Vite. Nunca use uma chave `service_role` ou `sb_secret_*` em variáveis `VITE_*` ou no navegador.
 
-As rotas das páginas são `/entrar`, `/cadastro`, `/recuperar-senha`, `/redefinir-senha`, `/painel`, `/colaboradores`, `/jornadas`, `/relatorios`, `/espelho-de-ponto`, `/ponto-whatsapp`, `/perfil`, `/admin-global` e `/criar-empresa`. A ficha de um colaborador usa `/colaboradores/<id>`; o painel da empresa para um superadmin usa `/painel-empresa`. As rotas antigas em inglês (como `/login`, `/dashboard` e `/employees`) continuam aceitas e redirecionam para os nomes em português. Após autenticar, `/painel` abre a administração global para superadmins. As rotas suportam acesso direto e atualização do navegador.
+As rotas das páginas incluem `/entrar`, `/cadastro`, `/recuperar-senha`, `/redefinir-senha`, `/painel`, `/colaboradores`, `/jornadas`, `/relatorios`, `/espelho-de-ponto`, `/ponto-whatsapp`, `/perfil` e `/criar-empresa`. A página principal após o login é `/painel` para superadmins e administradores de empresa; ela mostra a administração global para superadmins e o painel da empresa para seus administradores. Quando um superadmin retorna ao contexto de uma empresa, a rota continua em `/painel` com o identificador da empresa na query string. `/admin-global` e `/painel-empresa` são mantidas como rotas antigas e redirecionam para o painel canônico. A ficha de um colaborador usa `/colaboradores/<id>`. Rotas antigas em inglês (como `/login`, `/dashboard` e `/employees`) também continuam aceitas. As rotas suportam acesso direto e atualização do navegador.
 
 ## Configuração do Supabase
 
@@ -63,6 +63,20 @@ A migração `20261130180000_restrict_member_updates.sql` restringe alterações
 A migração `20261130190000_add_badge_photos.sql` adiciona o envio e a remoção de fotos de crachá. Aplique-a junto com as demais migrações usando `npx supabase db push --remote`. O bucket `employee-badge-photos` é privado; as imagens aceitam JPG, PNG ou WEBP até 5 MB e são exibidas por URLs temporárias assinadas. Cada pessoa pode gerenciar a própria foto, e administradores ativos podem gerenciar fotos da equipe na página de colaboradores.
 
 As políticas do Storage limitam leitura, envio e remoção à própria pessoa ou a administradores ativos da mesma empresa. As fotos são dados pessoais: conceda acesso administrativo somente a quem precisa e observe as regras de privacidade e retenção da empresa.
+
+### Selfie opcional na batida
+
+A migração `20261203164500_add_optional_punch_selfies.sql` adiciona o controle administrativo e o bucket privado de selfies. Após aplicar todas as migrações e publicar a aplicação, um administrador pode ativar **Selfie experimental na batida** na página **Colaboradores**. A captura aparece apenas para marcações feitas pela web; a pessoa pode negar a câmera, tirar outra foto ou continuar sem selfie, e marcações via WhatsApp não são afetadas. As imagens JPG são limitadas a 3 MB, não passam por reconhecimento facial e usam links temporários; o acesso é limitado ao colaborador e à administração ativa da empresa.
+
+Para remover os arquivos automaticamente após 90 dias, publique a função e configure o agendamento:
+
+```sh
+npx supabase functions deploy cleanup-punch-selfies
+```
+
+No Supabase Dashboard, crie no **Vault** os segredos `project_url` (URL HTTPS do projeto Supabase) e `service_role_key` (chave JWT `service_role` do mesmo projeto). A migração agenda a limpeza diária às 04:00 UTC e só chama a função quando ambos os segredos existem. Não use nem exponha essa chave em código, variáveis `VITE_*`, Cloudflare Pages ou logs. Aplique a migração no projeto remoto antes de ativar a opção: `npx supabase db push --remote`. Desativar a captura impede novas selfies, mas não apaga as imagens já registradas.
+
+Selfies são dados pessoais. Informe a finalidade e a base legal aplicável no aviso de privacidade, limite o acesso administrativo e valide a retenção com o responsável de RH/privacidade antes de usar em produção.
 
 ### Ficha cadastral e admissional
 

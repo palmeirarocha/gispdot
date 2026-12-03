@@ -31,3 +31,6 @@ verify_jwt = false
 
 [functions.sign-timesheet]
 verify_jwt = true
+
+[functions.cleanup-punch-selfies]
+verify_jwt = true

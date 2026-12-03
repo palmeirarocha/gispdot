@@ -13,6 +13,7 @@ type Company = {
   status: "active" | "suspended";
   suspended_at: string | null;
   suspension_reason: string | null;
+  selfie_capture_enabled: boolean;
 };
 type PlatformCompany = {
   company_id: string;
@@ -87,6 +88,7 @@ type PunchEvent = {
   longitude: number | null;
   accuracy_meters: number | null;
   location_status: "captured" | "denied" | "unavailable" | "timeout" | "not_requested";
+  selfieUrl?: string;
 };
 type TimesheetPunchEvent = PunchEvent & {
   original_event_type: PunchType | null;
@@ -198,6 +200,10 @@ type AppState = {
   feedbackType: "error" | "success" | "";
   theme: "light" | "dark";
   menuOpen: boolean;
+  selfiePunchType: PunchType | null;
+  selfieStream: MediaStream | null;
+  selfieBlob: Blob | null;
+  selfiePreviewUrl: string;
 };
 
 type Route =
@@ -256,6 +262,10 @@ const state: AppState = {
   feedbackType: "",
   theme: localStorage.getItem("gisp-theme") === "dark" ? "dark" : "light",
   menuOpen: false,
+  selfiePunchType: null,
+  selfieStream: null,
+  selfieBlob: null,
+  selfiePreviewUrl: "",
 };
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -271,7 +281,7 @@ const viewPaths: Record<View, string> = {
   profile: "/perfil",
   timesheet: "/espelho-de-ponto",
   adjustments: "/ajustes-de-ponto",
-  platform: "/admin-global",
+  platform: "/painel",
 };
 
 const legacyPathAliases: Record<string, string> = {
@@ -290,7 +300,8 @@ const legacyPathAliases: Record<string, string> = {
   "/profile": "/perfil",
   "/timesheet": "/espelho-de-ponto",
   "/attendance-adjustments": "/ajustes-de-ponto",
-  "/platform": "/admin-global",
+  "/platform": "/painel",
+  "/admin-global": "/painel",
 };
 
 function routeFromPath(pathname: string): Route {
@@ -329,10 +340,31 @@ function routeFromPath(pathname: string): Route {
 }
 
 function routePathForView(view: View): string {
-  if (view === "profile" && state.profileMemberId) {
-    return `/colaboradores/${encodeURIComponent(state.profileMemberId)}`;
+  const companyContext = state.isPlatformSuperadmin
+    ? new URLSearchParams(window.location.search).get("empresa")
+    : null;
+  const path = view === "profile" && state.profileMemberId
+    ? `/colaboradores/${encodeURIComponent(state.profileMemberId)}`
+    : viewPaths[view];
+  if (view === "platform") return path;
+  if (companyContext && state.selectedMembership) {
+    const separator = path.includes("?") ? "&" : "?";
+    return `${path}${separator}empresa=${encodeURIComponent(state.selectedMembership.company_id)}`;
   }
-  return viewPaths[view];
+  return path;
+}
+
+function companyDashboardPath(companyId = state.selectedMembership?.company_id): string {
+  return state.isPlatformSuperadmin && companyId
+    ? `/painel?empresa=${encodeURIComponent(companyId)}`
+    : "/painel";
+}
+
+function canonicalizeCompanyDashboardPath(): boolean {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  if (path !== "/painel-empresa" || !state.selectedMembership) return false;
+  setBrowserRoute(companyDashboardPath(state.selectedMembership.company_id), true);
+  return true;
 }
 
 function canonicalizeLegacyPath(route: Route): void {
@@ -393,7 +425,7 @@ function loginRedirectPath(): string {
 function isPlatformDashboard(): boolean {
   return state.isPlatformSuperadmin
     && (state.view === "platform" || !state.selectedMembership
-      || ["/painel", "/dashboard"].includes(window.location.pathname));
+      || !new URLSearchParams(window.location.search).has("empresa"));
 }
 
 function protectAutofill(): void {
@@ -697,6 +729,7 @@ function renderShell(content: string): void {
       <main>${state.feedback ? `<div class="alert ${state.feedbackType}" style="margin-bottom:16px">${escapeHtml(state.feedback)}</div>` : ""}${content}</main>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    ${selfieCaptureModal()}
   </div>`;
   protectAutofill();
 }
@@ -716,6 +749,25 @@ function eventName(type: PunchType): string {
     break_end: "Retorno do intervalo",
     exit: "Jornada encerrada",
   })[type];
+}
+
+function selfieCaptureModal(): string {
+  const punchType = state.selfiePunchType;
+  if (!punchType) return "";
+  return `<div class="modal-backdrop" role="presentation">
+    <section class="selfie-modal card" role="dialog" aria-modal="true" aria-labelledby="selfie-modal-title">
+      <div class="card-heading"><div><h2 id="selfie-modal-title">Selfie opcional</h2><p>A foto é privada e fica vinculada a esta marcação por até 90 dias.</p></div><button class="icon-button" type="button" aria-label="Fechar" data-action="cancel-selfie-capture">×</button></div>
+      <p class="selfie-consent-note">A imagem não será usada para reconhecimento facial. Você pode registrar o ponto sem tirar uma foto.</p>
+      <p class="selfie-error" id="selfie-error" role="status" aria-live="polite"></p>
+      <div class="selfie-preview"><video id="selfie-video" autoplay muted playsinline hidden></video><img id="selfie-image-preview" alt="Prévia da selfie" ${state.selfiePreviewUrl ? `src="${escapeHtml(state.selfiePreviewUrl)}"` : "hidden"}></div>
+      <div class="selfie-actions">
+        <button class="button" type="button" data-action="start-selfie-camera">Abrir câmera</button>
+        <button class="button" type="button" data-action="capture-selfie" hidden>Capturar foto</button>
+        <button class="button" type="button" data-action="retry-selfie" ${state.selfieBlob ? "" : "hidden"}>Tirar outra</button>
+        <button class="button primary" type="button" data-action="submit-selfie-punch">Registrar ${escapeHtml(eventName(punchType).toLowerCase())}${state.selfieBlob ? " com selfie" : " sem selfie"}</button>
+      </div>
+    </section>
+  </div>`;
 }
 
 function pill(status: string, color: "green" | "orange" | "red" | "gray"): string {
@@ -757,12 +809,44 @@ function locationReference(event: PunchEvent): string {
   return `<span class="location-missing">${statuses[event.location_status]}</span>`;
 }
 
+async function loadPunchSelfieUrls(events: PunchEvent[]): Promise<void> {
+  if (!supabase || events.length === 0) return;
+  const { data: selfies, error } = await supabase.from("punch_selfies")
+    .select("punch_event_id,object_name")
+    .in("punch_event_id", events.map((event) => event.id));
+  if (error) {
+    console.error("Could not load punch selfie metadata", error);
+    return;
+  }
+  if (!selfies?.length) return;
+  const { data: signedUrls, error: signedUrlError } = await supabase.storage
+    .from("punch-selfies")
+    .createSignedUrls(selfies.map((selfie) => selfie.object_name), 600);
+  if (signedUrlError) {
+    console.error("Could not create signed punch selfie URLs", signedUrlError);
+    return;
+  }
+  const urlsByPath = new Map(signedUrls.map((item) => [item.path, item.signedUrl]));
+  const eventById = new Map(events.map((event) => [event.id, event]));
+  for (const selfie of selfies) {
+    const event = eventById.get(selfie.punch_event_id);
+    const url = urlsByPath.get(selfie.object_name);
+    if (event && url) event.selfieUrl = url;
+  }
+}
+
+function selfieLink(event: PunchEvent): string {
+  return event.selfieUrl
+    ? ` · <a class="selfie-link" href="${escapeHtml(event.selfieUrl)}" target="_blank" rel="noopener noreferrer">Ver selfie</a>`
+    : "";
+}
+
 function eventsTable(events: PunchEvent[], members: Membership[], timezone: string, includeMember: boolean): string {
   if (!events.length) return `<div class="empty-state">Nenhuma marcação registrada hoje.</div>`;
   const rows = [...events].reverse().map((event) => {
     const member = members.find((item) => item.id === event.member_id);
     return `<tr>${includeMember ? `<td><div class="person-cell">${avatarMarkup(member?.full_name ?? "Colaborador", member?.badgePhotoUrl)}<div><strong>${escapeHtml(member?.full_name ?? "Colaborador")}</strong><small>${escapeHtml(member?.email ?? "")}</small></div></div></td>` : ""}
-      <td>${escapeHtml(eventName(event.event_type))}</td><td>${escapeHtml(timeLabel(event.happened_at, timezone))}</td><td><div>${escapeHtml(event.source === "whatsapp" ? "WhatsApp" : "Web")}</div>${locationReference(event)}</td></tr>`;
+      <td>${escapeHtml(eventName(event.event_type))}</td><td>${escapeHtml(timeLabel(event.happened_at, timezone))}</td><td><div>${escapeHtml(event.source === "whatsapp" ? "WhatsApp" : "Web")}</div>${locationReference(event)}${selfieLink(event)}</td></tr>`;
   }).join("");
   return `<div class="table-wrap"><table><thead><tr>${includeMember ? "<th>COLABORADOR</th>" : ""}<th>MARCAÇÃO</th><th>HORÁRIO</th><th>ORIGEM / LOCALIZAÇÃO</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -825,10 +909,12 @@ function adminOverview(): string {
 
 function punchControls(events: PunchEvent[]): string {
   const last = stateAfter(events);
-  if (!last) return `<button class="button primary" type="button" data-punch="entry">${icon.play}Registrar entrada</button>`;
-  if (last === "entry") return `<button class="button" type="button" data-punch="break_start">${icon.pause}Iniciar intervalo</button><button class="button primary" type="button" data-punch="exit">${icon.check}Encerrar jornada</button>`;
-  if (last === "break_start") return `<button class="button primary" type="button" data-punch="break_end">${icon.play}Voltar do intervalo</button>`;
-  if (last === "break_end") return `<button class="button" type="button" data-punch="break_start">${icon.pause}Iniciar intervalo</button><button class="button primary" type="button" data-punch="exit">${icon.check}Encerrar jornada</button>`;
+  const punchButton = (type: PunchType, label: string, symbol: string, primary = false) =>
+    `<button class="button ${primary ? "primary" : ""}" type="button" ${state.company?.selfie_capture_enabled ? `data-request-selfie="${type}"` : `data-punch="${type}"`}>${symbol}${label}</button>`;
+  if (!last) return punchButton("entry", "Registrar entrada", icon.play, true);
+  if (last === "entry") return `${punchButton("break_start", "Iniciar intervalo", icon.pause)}${punchButton("exit", "Encerrar jornada", icon.check, true)}`;
+  if (last === "break_start") return punchButton("break_end", "Voltar do intervalo", icon.play, true);
+  if (last === "break_end") return `${punchButton("break_start", "Iniciar intervalo", icon.pause)}${punchButton("exit", "Encerrar jornada", icon.check, true)}`;
   return `<button class="button subtle" type="button" disabled>${icon.check}Jornada encerrada</button>`;
 }
 
@@ -847,7 +933,7 @@ function employeeOverview(): string {
         <div class="clock-live" id="clock-live">${escapeHtml(timeLabel(new Date(), state.company!.timezone))}</div><div class="clock-date">${escapeHtml(dateLabel(state.company!.timezone))}</div>
         <div class="clock-status ${last === "entry" || last === "break_end" ? "on" : ""}"><span class="status-light"></span>${escapeHtml(statusText)}</div>
         <div class="clock-controls">${punchControls(events)}</div>
-        <p class="location-notice">O GISP Dot solicita sua localização somente ao registrar o ponto. Se ela não estiver disponível ou você negar a permissão, a marcação será registrada sem coordenadas.</p>
+        <p class="location-notice">O GISP Dot solicita sua localização somente ao registrar o ponto. Se ela não estiver disponível ou você negar a permissão, a marcação será registrada sem coordenadas.${state.company?.selfie_capture_enabled ? " A selfie é opcional; você pode registrar sem foto." : ""}</p>
       </section>
       <section class="card"><div class="card-heading"><div><h2>Resumo de hoje</h2><p>Calculado pelas suas marcações</p></div><span class="metric-icon">${icon.chart}</span></div>
         <div class="summary-list"><div class="summary-line"><span>Jornada</span><strong>${schedule ? `${escapeHtml(schedule.start_time.slice(0, 5))} — ${escapeHtml(schedule.end_time.slice(0, 5))}` : "Não vinculada"}</strong></div>
@@ -856,7 +942,7 @@ function employeeOverview(): string {
           <div class="summary-line"><span>Marcações hoje</span><strong>${events.length}</strong></div></div>
       </section>
       <section class="card"><div class="card-heading"><div><h2>Marcações de hoje</h2><p>Histórico sincronizado com a empresa</p></div>${pill(`${events.length} ${events.length === 1 ? "registro" : "registros"}`, "gray")}</div>
-        ${events.length ? `<div class="timeline">${[...events].reverse().map((event) => `<div class="timeline-item"><span class="timeline-dot"></span><div><strong>${escapeHtml(eventName(event.event_type))}</strong><small>${escapeHtml(event.source === "whatsapp" ? "WhatsApp" : "Registrado pelo sistema")} · ${locationReference(event)}</small></div><time>${escapeHtml(timeLabel(event.happened_at, state.company!.timezone))}</time></div>`).join("")}</div>` : `<div class="empty-state">Sua primeira marcação do dia aparecerá aqui.</div>`}
+        ${events.length ? `<div class="timeline">${[...events].reverse().map((event) => `<div class="timeline-item"><span class="timeline-dot"></span><div><strong>${escapeHtml(eventName(event.event_type))}</strong><small>${escapeHtml(event.source === "whatsapp" ? "WhatsApp" : "Registrado pelo sistema")} · ${locationReference(event)}${selfieLink(event)}</small></div><time>${escapeHtml(timeLabel(event.happened_at, state.company!.timezone))}</time></div>`).join("")}</div>` : `<div class="empty-state">Sua primeira marcação do dia aparecerá aqui.</div>`}
       </section>
       <section class="card"><div class="card-heading"><div><h2>Jornada vinculada</h2><p>Horários definidos pela administração</p></div></div>
         ${schedule ? `<div class="summary-list"><div class="summary-line"><span>Nome</span><strong>${escapeHtml(schedule.name)}</strong></div><div class="summary-line"><span>Horário</span><strong>${escapeHtml(schedule.start_time.slice(0, 5))} — ${escapeHtml(schedule.end_time.slice(0, 5))}</strong></div><div class="summary-line"><span>Intervalo</span><strong>${schedule.break_duration_minutes} minutos</strong></div><div class="summary-line"><span>Dias da semana</span><strong>${escapeHtml(schedule.working_days.map((day) => ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][day]).join(", "))}</strong></div></div>` : `<div class="empty-state">A administração ainda não vinculou uma jornada à sua conta.</div>`}
@@ -881,6 +967,11 @@ function teamView(): string {
       <td>${member.role === "admin" ? "Administrador" : "Colaborador"}</td><td>${member.role === "admin" ? escapeHtml(memberSchedule?.name ?? "—") : `<select class="select" aria-label="Jornada de ${escapeHtml(member.full_name)}" data-assign="${escapeHtml(member.id)}">${memberScheduleOptions.replace(`value="${escapeHtml(member.schedule_id ?? "")}"`, `value="${escapeHtml(member.schedule_id ?? "")}" selected`)}</select>`}</td><td>${pill(status.text, status.color)}</td><td><div class="team-photo-action"><label class="photo-upload-inline">${member.badge_photo_path ? "Alterar foto" : "Adicionar foto"}<input type="file" accept="image/jpeg,image/png,image/webp" data-badge-upload="${escapeHtml(member.id)}" aria-label="Enviar foto de crachá de ${escapeHtml(member.full_name)}"></label>${member.badge_photo_path ? `<button class="text-button" type="button" data-remove-badge="${escapeHtml(member.id)}">Remover</button>` : ""}</div></td><td>${pill(hasEmployeeProfile ? "Ficha iniciada" : "Pendente", hasEmployeeProfile ? "green" : "orange")} <button class="text-button" type="button" data-member-profile="${escapeHtml(member.id)}">Abrir ficha</button></td></tr>`;
   }).join("");
   return `${heading("Colaboradores", "Gerencie os acessos e a jornada da equipe.", inviteAction)}
+    <section class="card selfie-setting-card">
+      <div><h2>Selfie experimental na batida</h2><p>Quando ativa, colaboradores podem registrar uma foto opcional ao bater o ponto pela web. A captura não é usada para reconhecimento facial.</p></div>
+      <label class="selfie-toggle"><input type="checkbox" data-selfie-setting ${state.company?.selfie_capture_enabled ? "checked" : ""}><span>Permitir selfie opcional</span></label>
+      <small>As fotos ficam privadas, acessíveis ao colaborador e à administração da empresa, e são removidas após 90 dias. Desativar a opção afeta apenas novas marcações.</small>
+    </section>
     <section class="card" id="invite-card"><div class="card-heading"><div><h2>Convidar colaborador</h2><p>Após aceitar o convite e entrar no sistema, a pessoa poderá completar sua ficha trabalhista em “Meu perfil”.</p></div></div>
       <form class="form-grid" data-form="invite-member">
         <div class="field"><label for="invite-name">Nome completo</label><input class="input" id="invite-name" name="full_name" minlength="2" maxlength="120" required></div>
@@ -1581,7 +1672,7 @@ function adjustmentsView(): string {
             && !state.timesheetCorrections.some((item) => !item.punch_event_id
               && item.status === "pending"
               && localDateKey(new Date(item.proposed_happened_at), state.company!.timezone) === day.dateKey);
-          const eventItems = day.events.map((event) => `<div class="adjustment-event"><span><strong>${escapeHtml(eventName(event.event_type))}</strong> · ${escapeHtml(timeLabel(event.happened_at, state.company!.timezone))}${event.correction_id ? " · corrigido após aceite" : ""}</span>${isAdmin && event.original_happened_at && !state.timesheetCorrections.some((item) => item.punch_event_id === event.id && item.status === "pending") ? punchCorrectionForm(event) : ""}</div>`).join("");
+          const eventItems = day.events.map((event) => `<div class="adjustment-event"><span><strong>${escapeHtml(eventName(event.event_type))}</strong> · ${escapeHtml(timeLabel(event.happened_at, state.company!.timezone))}${event.correction_id ? " · corrigido após aceite" : ""}${selfieLink(event)}</span>${isAdmin && event.original_happened_at && !state.timesheetCorrections.some((item) => item.punch_event_id === event.id && item.status === "pending") ? punchCorrectionForm(event) : ""}</div>`).join("");
           const anomalyList = day.anomalies.length
             ? `<ul class="anomaly-list">${day.anomalies.map((anomaly) => `<li>${escapeHtml(anomaly)}</li>`).join("")}</ul>`
             : "";
@@ -1672,11 +1763,12 @@ async function loadTimesheet(): Promise<void> {
     console.error("Could not load monthly timesheet data", error);
     state.timesheetError = "Não foi possível carregar o espelho de ponto deste mês.";
   } else {
-    state.timesheetEvents = eventsResult.data as TimesheetPunchEvent[];
+    state.timesheetEvents = (eventsResult.data ?? []) as TimesheetPunchEvent[];
     state.timesheetCorrections = correctionsResult.data as PunchCorrection[];
     state.attendanceAdjustments = adjustmentsResult.data as AttendanceAdjustment[];
     state.timesheetSignatures = signaturesResult.data as TimesheetSignature[];
     state.timesheetFingerprint = fingerprintResult.data as string;
+    await loadPunchSelfieUrls(state.timesheetEvents);
   }
   renderWorkspace();
 }
@@ -2031,7 +2123,7 @@ async function loadWorkspace(membership: Membership): Promise<void> {
   }
   renderWorkspace();
   const [companyResult, membersResult, schedulesResult, employeeProfilesResult, compensationResult] = await Promise.all([
-    supabase.from("companies").select("id,name,timezone,status,suspended_at,suspension_reason").eq("id", membership.company_id).single(),
+    supabase.from("companies").select("id,name,timezone,status,suspended_at,suspension_reason,selfie_capture_enabled").eq("id", membership.company_id).single(),
     supabase.from("company_members").select("*").eq("company_id", membership.company_id).order("full_name"),
     supabase.from("work_schedules").select("*").eq("company_id", membership.company_id).order("name"),
     supabase.from("employee_profiles").select("*").eq("company_id", membership.company_id),
@@ -2110,7 +2202,8 @@ async function loadWorkspace(membership: Membership): Promise<void> {
     renderWorkspace();
     return;
   }
-  state.events = eventsResult.data as PunchEvent[];
+  state.events = (eventsResult.data ?? []) as PunchEvent[];
+  await loadPunchSelfieUrls(state.events);
   state.loading = false;
   state.feedback = photoLoadWarning ? "Algumas fotos de crachá não puderam ser carregadas. Confira as políticas do Storage no Supabase." : "";
   state.feedbackType = photoLoadWarning ? "error" : "";
@@ -2206,6 +2299,7 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
     state.employeeCompensation = [];
     state.loading = false;
     if (state.isPlatformSuperadmin) {
+      setBrowserRoute("/painel", true);
       if (state.view !== "overview" && state.view !== "platform") {
         navigateToView("overview", true);
       }
@@ -2230,9 +2324,17 @@ async function loadAuthenticatedUserOnce(user: User): Promise<void> {
   }
   const companies = new Map((companiesData as Company[]).map((company) => [company.id, company]));
   state.memberships = memberships.map((membership) => Object.assign(membership, { company: companies.get(membership.company_id) }));
-  const selected = state.memberships.find((item) => item.company_id === state.selectedMembership?.company_id)
+  const requestedCompanyId = state.isPlatformSuperadmin
+    ? new URLSearchParams(window.location.search).get("empresa")
+    : null;
+  const selected = state.memberships.find((item) => item.company_id === requestedCompanyId)
+    ?? state.memberships.find((item) => item.company_id === state.selectedMembership?.company_id)
     ?? state.memberships[0];
   state.selectedMembership = selected;
+  if (canonicalizeCompanyDashboardPath()
+    || (requestedCompanyId && requestedCompanyId !== selected.company_id)) {
+    setBrowserRoute(companyDashboardPath(selected.company_id), true);
+  }
   if (routeFromPath(window.location.pathname).kind === "onboarding") {
     navigateToView("overview", true);
   }
@@ -2823,17 +2925,148 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
   }
 }
 
-async function registerPunch(type: PunchType): Promise<void> {
+function stopSelfieCamera(): void {
+  state.selfieStream?.getTracks().forEach((track) => track.stop());
+  state.selfieStream = null;
+}
+
+function resetSelfieCapture(): void {
+  stopSelfieCamera();
+  if (state.selfiePreviewUrl) URL.revokeObjectURL(state.selfiePreviewUrl);
+  state.selfiePreviewUrl = "";
+  state.selfieBlob = null;
+  state.selfiePunchType = null;
+}
+
+function openSelfieCapture(type: PunchType): void {
+  if (!state.company?.selfie_capture_enabled || state.selectedMembership?.role !== "employee") return;
+  state.selfiePunchType = type;
+  state.selfieBlob = null;
+  renderWorkspace();
+}
+
+async function startSelfieCamera(): Promise<void> {
+  const errorLabel = root.querySelector<HTMLElement>("#selfie-error");
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Seu navegador não oferece acesso à câmera. Você ainda pode registrar sem selfie.");
+    }
+    stopSelfieCamera();
+    state.selfieStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "user" }, width: { ideal: 1280 }, height: { ideal: 1280 } },
+    });
+    const video = root.querySelector<HTMLVideoElement>("#selfie-video");
+    const captureButton = root.querySelector<HTMLButtonElement>("[data-action='capture-selfie']");
+    if (!video || !captureButton) throw new Error("Não foi possível iniciar a prévia da câmera.");
+    video.srcObject = state.selfieStream;
+    video.hidden = false;
+    await video.play();
+    captureButton.hidden = false;
+    const startButton = root.querySelector<HTMLButtonElement>("[data-action='start-selfie-camera']");
+    if (startButton) startButton.hidden = true;
+    if (errorLabel) errorLabel.textContent = "";
+  } catch (error) {
+    stopSelfieCamera();
+    console.error("Could not start punch selfie camera", error);
+    if (errorLabel) errorLabel.textContent = error instanceof Error
+      ? error.message
+      : "Não foi possível acessar a câmera. Você pode registrar sem selfie.";
+  }
+}
+
+function captureSelfie(): void {
+  const video = root.querySelector<HTMLVideoElement>("#selfie-video");
+  const errorLabel = root.querySelector<HTMLElement>("#selfie-error");
+  if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+    if (errorLabel) errorLabel.textContent = "A câmera ainda não está pronta. Tente novamente ou registre sem selfie.";
+    return;
+  }
+  const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  const context = canvas.getContext("2d");
+  if (!context) {
+    if (errorLabel) errorLabel.textContent = "Não foi possível preparar a imagem. Você pode registrar sem selfie.";
+    return;
+  }
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  canvas.toBlob((blob) => {
+    if (!blob) {
+      if (errorLabel) errorLabel.textContent = "Não foi possível capturar a foto. Você pode registrar sem selfie.";
+      return;
+    }
+    if (blob.size > 3 * 1024 * 1024) {
+      if (errorLabel) errorLabel.textContent = "A imagem ficou maior que 3 MB. Tire outra foto ou registre sem selfie.";
+      return;
+    }
+    stopSelfieCamera();
+    state.selfieBlob = blob;
+    state.selfiePreviewUrl = URL.createObjectURL(blob);
+    const preview = root.querySelector<HTMLImageElement>("#selfie-image-preview");
+    const captureButton = root.querySelector<HTMLButtonElement>("[data-action='capture-selfie']");
+    const retryButton = root.querySelector<HTMLButtonElement>("[data-action='retry-selfie']");
+    const submitButton = root.querySelector<HTMLButtonElement>("[data-action='submit-selfie-punch']");
+    const startButton = root.querySelector<HTMLButtonElement>("[data-action='start-selfie-camera']");
+    if (preview) {
+      preview.src = state.selfiePreviewUrl;
+      preview.hidden = false;
+    }
+    if (video) video.hidden = true;
+    if (captureButton) captureButton.hidden = true;
+    if (retryButton) retryButton.hidden = false;
+    if (startButton) startButton.hidden = true;
+    const punchType = state.selfiePunchType;
+    if (submitButton && punchType) submitButton.textContent = `Registrar ${eventName(punchType).toLowerCase()} com selfie`;
+    if (errorLabel) errorLabel.textContent = "";
+  }, "image/jpeg", 0.82);
+}
+
+function cancelSelfieCapture(): void {
+  resetSelfieCapture();
+  renderWorkspace();
+}
+
+async function submitSelfiePunch(): Promise<void> {
+  const type = state.selfiePunchType;
+  if (!type) return;
+  const blob = state.selfieBlob;
+  resetSelfieCapture();
+  renderWorkspace();
+  await registerPunch(type, blob);
+}
+
+async function setSelfieCaptureEnabled(enabled: boolean, checkbox: HTMLInputElement): Promise<void> {
+  if (!supabase || !state.company || state.selectedMembership?.role !== "admin") return;
+  checkbox.disabled = true;
+  const { error } = await supabase.rpc("set_company_selfie_capture_enabled", {
+    p_company_id: state.company.id,
+    p_enabled: enabled,
+  });
+  checkbox.disabled = false;
+  if (error) {
+    console.error("Could not update company selfie capture setting", error);
+    checkbox.checked = !enabled;
+    feedback(errorText(error, "Não foi possível atualizar a opção de selfie."), "error");
+    return;
+  }
+  state.company.selfie_capture_enabled = enabled;
+  showToast(enabled ? "Captura opcional de selfie ativada." : "Captura opcional de selfie desativada.");
+}
+
+async function registerPunch(type: PunchType, selfieBlob: Blob | null = null): Promise<void> {
   if (!supabase || !state.company) return;
   const companyId = state.company.id;
   clearFeedback();
-  const buttons = [...root.querySelectorAll<HTMLButtonElement>("[data-punch]")];
+  const buttons = [...root.querySelectorAll<HTMLButtonElement>("[data-punch], [data-request-selfie]")];
+  const originalLabels = new Map(buttons.map((button) => [button, button.innerHTML]));
   for (const button of buttons) {
     button.disabled = true;
-    if (button.dataset.punch === type) button.textContent = "Obtendo localização...";
+    if ((button.dataset.punch ?? button.dataset.requestSelfie) === type) button.textContent = "Obtendo localização...";
   }
   const location = await captureLocation();
-  const { error } = await supabase.rpc("register_punch", {
+  const { data: createdEvent, error } = await supabase.rpc("register_punch", {
     p_company_id: companyId,
     p_event_type: type,
     p_latitude: location.latitude,
@@ -2844,14 +3077,45 @@ async function registerPunch(type: PunchType): Promise<void> {
   if (error) {
     console.error("Punch registration failed", error);
     feedback(displayError(error, "Não foi possível registrar o ponto."), "error");
-    for (const button of buttons) button.disabled = false;
+    for (const button of buttons) {
+      button.disabled = false;
+      button.innerHTML = originalLabels.get(button) ?? button.innerHTML;
+    }
     return;
+  }
+  let selfieSaved = false;
+  if (selfieBlob && state.company.selfie_capture_enabled && state.selectedMembership) {
+    try {
+      const event = (Array.isArray(createdEvent) ? createdEvent[0] : createdEvent) as PunchEvent | null;
+      if (!event?.id) throw new Error("A marcação foi registrada, mas não foi possível identificar o evento para anexar a selfie.");
+      const objectName = `${companyId}/${state.selectedMembership.id}/${event.id}/selfie-${crypto.randomUUID()}.jpg`;
+      const { error: reserveError } = await supabase.rpc("attach_punch_selfie", {
+        p_punch_event_id: event.id,
+        p_object_name: objectName,
+      });
+      if (reserveError) throw reserveError;
+      const { error: uploadError } = await supabase.storage.from("punch-selfies").upload(objectName, selfieBlob, {
+        contentType: "image/jpeg",
+        upsert: false,
+      });
+      if (uploadError) throw uploadError;
+      const { error: confirmationError } = await supabase.rpc("confirm_punch_selfie_upload", {
+        p_object_name: objectName,
+      });
+      if (confirmationError) throw confirmationError;
+      selfieSaved = true;
+    } catch (error) {
+      console.error("Punch was saved, but selfie upload failed", error);
+    }
   }
   await refreshWorkspace();
   const suffix = location.status === "captured"
     ? ` GPS registrado com precisão de ±${Math.round(location.accuracyMeters!)} m.`
     : ` Registrado sem GPS (${locationStatusText(location.status)}).`;
-  showToast(`${eventName(type)}.${suffix}`);
+  const selfieNote = selfieBlob
+    ? selfieSaved ? " Selfie anexada." : " A selfie não foi salva; a marcação continua registrada."
+    : "";
+  showToast(`${eventName(type)}.${suffix}${selfieNote}`);
 }
 
 type LocationResult = {
@@ -2928,6 +3192,7 @@ function loadCurrentViewData(): void {
 function handleBrowserNavigation(): void {
   let route = applyLocationToState();
   canonicalizeLegacyPath(route);
+  if (canonicalizeCompanyDashboardPath()) route = applyLocationToState();
   if (!state.session) {
     if (route.kind === "view" || route.kind === "onboarding") {
       const requestedPath = `${window.location.pathname}${window.location.search}`;
@@ -2987,6 +3252,15 @@ root.addEventListener("submit", (event) => {
 
 root.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
+  if (target.classList.contains("modal-backdrop")) {
+    cancelSelfieCapture();
+    return;
+  }
+  const requestedPunchType = target.closest<HTMLElement>("[data-request-selfie]")?.dataset.requestSelfie as PunchType | undefined;
+  if (requestedPunchType) {
+    openSelfieCapture(requestedPunchType);
+    return;
+  }
   const correctionDecision = target.closest<HTMLElement>("[data-correction-decision]");
   if (correctionDecision?.dataset.correctionId && state.selectedMembership?.user_id === state.user?.id) {
     const decision = correctionDecision.dataset.correctionDecision;
@@ -3074,7 +3348,22 @@ root.addEventListener("click", (event) => {
     return;
   }
   const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
-  if (action === "theme") {
+  if (action === "cancel-selfie-capture") {
+    cancelSelfieCapture();
+  } else if (action === "start-selfie-camera") {
+    void startSelfieCamera();
+  } else if (action === "capture-selfie") {
+    captureSelfie();
+  } else if (action === "retry-selfie") {
+    stopSelfieCamera();
+    if (state.selfiePreviewUrl) URL.revokeObjectURL(state.selfiePreviewUrl);
+    state.selfiePreviewUrl = "";
+    state.selfieBlob = null;
+    renderWorkspace();
+    void startSelfieCamera();
+  } else if (action === "submit-selfie-punch") {
+    void submitSelfiePunch();
+  } else if (action === "theme") {
     setTheme(state.theme === "light" ? "dark" : "light");
     renderWorkspace();
   } else if (action === "signout") {
@@ -3111,7 +3400,7 @@ root.addEventListener("click", (event) => {
     void revokeWhatsappLink();
   } else if (action === "back-to-company" && state.selectedMembership) {
     state.view = "overview";
-    setBrowserRoute("/painel-empresa");
+    setBrowserRoute(companyDashboardPath(state.selectedMembership.company_id));
     clearFeedback();
     renderWorkspace();
   } else if (action === "print-timesheet") {
@@ -3135,9 +3424,18 @@ root.addEventListener("change", (event) => {
     void uploadBadgePhoto(badgeMemberId, target.files[0], target);
     return;
   }
+  if (target instanceof HTMLInputElement && target.matches("[data-selfie-setting]")) {
+    void setSelfieCaptureEnabled(target.checked, target);
+    return;
+  }
   if (target.dataset.action === "switch-company") {
     const membership = state.memberships.find((item) => item.company_id === target.value);
-    if (membership) void loadWorkspace(membership);
+    if (membership) {
+      if (state.isPlatformSuperadmin && new URLSearchParams(window.location.search).has("empresa")) {
+        setBrowserRoute(companyDashboardPath(membership.company_id), true);
+      }
+      void loadWorkspace(membership);
+    }
     return;
   }
   if (target.dataset.action === "timesheet-month" && target instanceof HTMLInputElement) {

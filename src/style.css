@@ -254,6 +254,25 @@ tr:last-child td { border-bottom: 0; }
 .location-link { color: var(--primary); font-size: 10px; font-weight: 650; text-decoration: none; }
 .location-link:hover { text-decoration: underline; }
 .location-missing { display: inline-block; color: var(--muted); font-size: 10px; }
+.selfie-link { display: inline-block; margin-left: 6px; color: var(--primary); font-size: 10px; font-weight: 650; text-decoration: none; }
+.selfie-link:hover { text-decoration: underline; }
+.selfie-setting-card { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 18px; margin-bottom: 18px; }
+.selfie-setting-card h2 { margin: 0; font-size: 14px; }
+.selfie-setting-card p, .selfie-setting-card > small { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.selfie-setting-card > small { grid-column: 1 / -1; }
+.selfie-toggle { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 11px; font-weight: 650; white-space: nowrap; }
+.selfie-toggle input { width: 17px; height: 17px; accent-color: var(--primary); }
+.modal-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 18px; background: rgb(18 20 34 / 56%); }
+.selfie-modal { width: min(100%, 520px); max-height: calc(100vh - 36px); overflow: auto; }
+.selfie-modal .card-heading { align-items: center; }
+.selfie-consent-note, .selfie-error { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.selfie-error { min-height: 0; margin: 8px 0 0; color: var(--red); }
+.selfie-error:empty { display: none; }
+.selfie-preview { display: grid; min-height: 180px; max-height: 55vh; overflow: hidden; place-items: center; border: 1px solid var(--line); border-radius: 12px; background: #101117; }
+.selfie-preview video, .selfie-preview img { display: block; width: 100%; max-height: 55vh; object-fit: contain; }
+.selfie-preview [hidden] { display: none; }
+.selfie-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 15px; }
+.selfie-actions [hidden] { display: none; }
 .summary-list { display: grid; gap: 15px; }
 .summary-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11px; }
 .summary-line span:first-child { color: var(--muted); }
@@ -333,6 +352,9 @@ tr:last-child td { border-bottom: 0; }
   .avatar-large { width: 84px; height: 84px; font-size: 24px; }
   .admission-card .form-grid, .compensation-card .form-grid { grid-template-columns: 1fr; }
   .platform-header { align-items: flex-start; flex-direction: column; }
+  .selfie-setting-card { grid-template-columns: 1fr; }
+  .selfie-setting-card > small { grid-column: auto; }
+  .selfie-toggle { white-space: normal; }
   .timesheet-report-heading { align-items: flex-start; flex-direction: column; }
   .timesheet-report-heading h2, .timesheet-report-heading p { text-align: left; }
   .member-name-form-actions { align-items: flex-start; flex-direction: column; }
