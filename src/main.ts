@@ -439,7 +439,7 @@ const navItems: { id: View; label: string; symbol: keyof typeof icon }[] = [
   { id: "schedules", label: "Jornadas", symbol: "clock" },
   { id: "reports", label: "Relatórios", symbol: "chart" },
   { id: "timesheet", label: "Espelho de ponto", symbol: "clock" },
-  { id: "adjustments", label: "Ajustes e inconsistências", symbol: "chart" },
+  { id: "adjustments", label: "Ocorrências", symbol: "chart" },
   { id: "whatsapp", label: "Ponto via WhatsApp", symbol: "phone" },
   { id: "profile", label: "Meu perfil", symbol: "profile" },
 ];
@@ -1499,7 +1499,7 @@ function timesheetSignatureView(member: Membership): string {
       ? `<span class="pill orange">Espelho atualizado após o aceite</span><p>Última confirmação em ${escapeHtml(new Date(latest.signed_at).toISOString().replace("T", " ").replace("Z", " UTC"))}. Revise a versão atual para registrar um novo aceite.</p><small>Versão anterior: SHA-256 ${escapeHtml(latest.content_hash)}</small>${signatureEvidence(latest, member)}`
       : `<span class="pill gray">Aguardando aceite</span><p>O aceite ficará vinculado à conta autenticada, à data/hora e à versão do relatório.</p>`;
   const signButton = isOwnAccount && isClosedMonth && hasPendingCorrections
-    ? `<p class="photo-help">Resolva as propostas pendentes em Ajustes e inconsistências antes de aceitar o espelho.</p>`
+    ? `<p class="photo-help">Resolva as propostas pendentes em Ocorrências antes de aceitar o espelho.</p>`
     : isOwnAccount && isClosedMonth && !current
     ? `<div class="signature-actions"><button class="button primary" type="button" data-action="sign-timesheet" data-with-location="true">Assinar com localização (opcional)</button><button class="button" type="button" data-action="sign-timesheet" data-with-location="false">Assinar sem localização</button></div><p class="photo-help">Será registrado o horário do servidor, IP recebido pela plataforma, navegador, hash do espelho e sua confirmação expressa. A localização é opcional.</p>`
     : isOwnAccount && !isClosedMonth && !current
@@ -1537,7 +1537,7 @@ function timesheetView(): string {
         ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>`
         : `<section class="card timesheet-report" id="timesheet-report">
           <div class="timesheet-report-heading"><div class="brand-name">GISP <span>Dot</span></div><div><h2>Espelho mensal de ponto</h2><p>${escapeHtml(state.company?.name ?? "")} · ${escapeHtml(member.full_name)} · ${escapeHtml(state.timesheetMonth)}</p></div></div>
-          <div class="table-wrap timesheet-table-wrap"><table class="timesheet-table"><thead><tr><th>DATA</th><th>ENTRADA</th><th>INÍCIO INTERVALO</th><th>RETORNO</th><th>SAÍDA</th><th>TEMPO APURADO</th><th>SITUAÇÃO</th></tr></thead><tbody>${days.map((day) => {
+          <div class="table-wrap timesheet-table-wrap"><table class="timesheet-table"><thead><tr><th>DATA</th><th>ENTRADA</th><th>INTERVALO</th><th>RETORNO</th><th>SAÍDA</th><th>TEMPO APURADO</th><th>SITUAÇÃO</th></tr></thead><tbody>${days.map((day) => {
             const times = (type: PunchType) => day.events.filter((event) => event.event_type === type)
               .map((event) => timeLabel(event.happened_at, state.company!.timezone)).join(" · ") || "—";
             const statusColor = day.anomalies.length ? "orange" : day.status.includes("Folga") ? "gray" : "green";
@@ -1593,7 +1593,7 @@ function adjustmentsView(): string {
           }).join("");
           return `<article class="card adjustment-day"><div class="adjustment-day-heading"><div><h2>${escapeHtml(dateLabelForKey(day.dateKey, state.company!.timezone))}</h2><span class="pill ${day.anomalies.length ? "orange" : day.status.includes("Folga") ? "gray" : "green"}">${escapeHtml(day.status)}</span></div>${isAdmin ? `<div class="adjustment-tools">${needsMissingPunch ? missingPunchForm(day.dateKey) : ""}${day.expectedWorkDay === false ? "" : attendanceAdjustmentForm(day)}</div>` : ""}</div>${anomalyList}<div class="adjustment-events">${eventItems || `<p class="photo-help">${day.status.includes("Folga") ? "Não havia jornada prevista neste dia." : "Nenhuma marcação registrada."}</p>`}${adjustmentItems}</div></article>`;
         }).join("")}</section>`;
-  return `${heading("Ajustes e inconsistências", "Revise faltas e sequências incompletas. Correções e lançamentos precisam do aceite do colaborador.")}${filter}${content}${member && !state.timesheetLoading && !state.timesheetError ? timesheetCorrectionsView(member) : ""}`;
+  return `${heading("Ocorrências", "Revise faltas e sequências incompletas. Correções e lançamentos precisam do aceite do colaborador.")}${filter}${content}${member && !state.timesheetLoading && !state.timesheetError ? timesheetCorrectionsView(member) : ""}`;
 }
 
 async function loadTimesheet(): Promise<void> {
@@ -1691,7 +1691,7 @@ function downloadTimesheetCsv(): void {
   if (!member || state.timesheetLoading || state.timesheetError) return;
   const days = timesheetDays();
   const lines = [
-    ["Data", "Colaborador", "Entrada", "Início do intervalo", "Retorno", "Saída", "Tempo apurado", "Situação", "Lançamentos manuais aceitos"],
+    ["Data", "Colaborador", "Entrada", "Intervalo", "Retorno", "Saída", "Tempo apurado", "Situação", "Lançamentos manuais aceitos"],
     ...days.map((day) => [
       dateLabelForKey(day.dateKey, state.company!.timezone),
       member.full_name,
