@@ -116,6 +116,15 @@ type TimesheetSignature = {
   month_start: string;
   content_hash: string;
   signed_at: string;
+  signed_by: string;
+  signature_method: "legacy_simple" | "authenticated_acceptance";
+  capture_ip: string | null;
+  user_agent: string | null;
+  location_status: "captured" | "denied" | "unavailable" | "not_requested" | "legacy";
+  latitude: number | null;
+  longitude: number | null;
+  accuracy_meters: number | null;
+  consent_version: string | null;
 };
 type AttendanceAdjustmentType =
   | "absence_justified"
@@ -1485,18 +1494,31 @@ function timesheetSignatureView(member: Membership): string {
   const hasPendingCorrections = state.timesheetCorrections.some((correction) => correction.status === "pending")
     || state.attendanceAdjustments.some((adjustment) => adjustment.status === "pending");
   const status = current
-    ? `<span class="pill green">Espelho aceito</span><p>Aceito em ${escapeHtml(new Date(latest.signed_at).toLocaleString("pt-BR"))}. O registro está vinculado ao conteúdo desta versão.</p><small>Versão: SHA-256 ${escapeHtml(latest.content_hash)}</small>`
+    ? `<span class="pill green">Espelho aceito</span><p>Confirmado em ${escapeHtml(new Date(latest.signed_at).toISOString().replace("T", " ").replace("Z", " UTC"))}. O registro está vinculado ao conteúdo desta versão.</p><small>Versão: SHA-256 ${escapeHtml(latest.content_hash)}</small>${signatureEvidence(latest, member)}`
     : latest
-      ? `<span class="pill orange">Espelho atualizado após o aceite</span><p>Último aceite em ${escapeHtml(new Date(latest.signed_at).toLocaleString("pt-BR"))}. Revise a versão atual para registrar um novo aceite.</p><small>Versão anterior: SHA-256 ${escapeHtml(latest.content_hash)}</small>`
+      ? `<span class="pill orange">Espelho atualizado após o aceite</span><p>Última confirmação em ${escapeHtml(new Date(latest.signed_at).toISOString().replace("T", " ").replace("Z", " UTC"))}. Revise a versão atual para registrar um novo aceite.</p><small>Versão anterior: SHA-256 ${escapeHtml(latest.content_hash)}</small>${signatureEvidence(latest, member)}`
       : `<span class="pill gray">Aguardando aceite</span><p>O aceite ficará vinculado à conta autenticada, à data/hora e à versão do relatório.</p>`;
   const signButton = isOwnAccount && isClosedMonth && hasPendingCorrections
     ? `<p class="photo-help">Resolva as propostas pendentes em Ajustes e inconsistências antes de aceitar o espelho.</p>`
     : isOwnAccount && isClosedMonth && !current
-    ? `<button class="button primary" type="button" data-action="sign-timesheet">Confirmar meu aceite</button>`
+    ? `<div class="signature-actions"><button class="button primary" type="button" data-action="sign-timesheet" data-with-location="true">Assinar com localização (opcional)</button><button class="button" type="button" data-action="sign-timesheet" data-with-location="false">Assinar sem localização</button></div><p class="photo-help">Será registrado o horário do servidor, IP recebido pela plataforma, navegador, hash do espelho e sua confirmação expressa. A localização é opcional.</p>`
     : isOwnAccount && !isClosedMonth && !current
       ? `<p class="photo-help">O aceite fica disponível após o encerramento do mês.</p>`
       : "";
-  return `<section class="card timesheet-signature"><div class="card-heading"><div><h2>Aceite do espelho</h2><p>Este aceite eletrônico simples não é uma assinatura ICP-Brasil nem substitui orientação trabalhista.</p></div></div><div class="signature-status">${status}</div>${signButton}</section>`;
+  return `<section class="card timesheet-signature"><div class="card-heading"><div><h2>Assinatura eletrônica do espelho</h2><p>Registro eletrônico auditável; não é assinatura qualificada ICP-Brasil e não garante, por si só, validade em qualquer disputa.</p></div></div><div class="signature-status">${status}</div>${signButton}</section>`;
+}
+
+function signatureEvidence(signature: TimesheetSignature, member: Membership): string {
+  const location = signature.location_status === "captured"
+    ? `Capturada pelo navegador: ${signature.latitude?.toFixed(6)}, ${signature.longitude?.toFixed(6)} (precisão estimada ±${Math.round(signature.accuracy_meters ?? 0)} m)`
+    : signature.location_status === "legacy"
+      ? "Localização não registrada neste aceite anterior"
+      : signature.location_status === "denied"
+        ? "Permissão de localização negada"
+        : signature.location_status === "unavailable"
+          ? "Localização indisponível neste dispositivo"
+          : "Localização não solicitada";
+  return `<div class="signature-evidence"><strong>Registro de evidências</strong><span>Colaborador: ${escapeHtml(member.full_name)} · Conta autenticada: ${escapeHtml(signature.signed_by)}</span><span>Endereço IP recebido pela plataforma: ${escapeHtml(signature.capture_ip ?? "não informado pela plataforma")}</span><span>Navegador/dispositivo: ${escapeHtml(signature.user_agent ?? "não informado")}</span><span>Localização: ${escapeHtml(location)}</span><span>Método: ${signature.signature_method === "authenticated_acceptance" ? "confirmação autenticada" : "aceite anterior (método legado)"}</span></div>`;
 }
 
 function timesheetView(): string {
@@ -1637,7 +1659,7 @@ async function loadTimesheet(): Promise<void> {
       .order("work_date", { ascending: false })
       .order("created_at", { ascending: false }),
     supabase.from("timesheet_signatures")
-      .select("id,member_id,month_start,content_hash,signed_at")
+      .select("id,member_id,month_start,content_hash,signed_at,signed_by,signature_method,capture_ip,user_agent,location_status,latitude,longitude,accuracy_meters,consent_version")
       .eq("company_id", state.company.id)
       .eq("member_id", member.id)
       .eq("month_start", monthStart)
@@ -2428,26 +2450,94 @@ async function reviewAttendanceAdjustment(adjustmentId: string, decision: "accep
   showToast(decision === "accepted" ? "Lançamento aceito." : "Lançamento rejeitado.");
 }
 
-async function signMonthlyTimesheet(): Promise<void> {
-  if (!supabase) return;
+function captureSignatureLocation(): Promise<LocationResult> {
+  if (!navigator.geolocation) {
+    return Promise.resolve({ latitude: null, longitude: null, accuracyMeters: null, status: "unavailable" });
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        const valid = Number.isFinite(coords.latitude)
+          && Number.isFinite(coords.longitude)
+          && Number.isFinite(coords.accuracy)
+          && coords.latitude >= -90
+          && coords.latitude <= 90
+          && coords.longitude >= -180
+          && coords.longitude <= 180
+          && coords.accuracy >= 0
+          && coords.accuracy <= 100000;
+        resolve(valid
+          ? {
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            accuracyMeters: coords.accuracy,
+            status: "captured",
+          }
+          : { latitude: null, longitude: null, accuracyMeters: null, status: "unavailable" });
+      },
+      (error) => resolve({
+        latitude: null,
+        longitude: null,
+        accuracyMeters: null,
+        status: error.code === error.PERMISSION_DENIED ? "denied" : "unavailable",
+      }),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
+    );
+  });
+}
+
+async function signMonthlyTimesheet(includeLocation: boolean): Promise<void> {
+  if (!supabase || !state.session) return;
   const member = timesheetMember();
   if (!member || member.user_id !== state.user?.id) {
     feedback("Somente o próprio colaborador pode registrar o aceite do espelho.", "error");
     return;
   }
-  if (!window.confirm("Confirmo que revisei este espelho mensal e registro meu aceite eletrônico para a versão exibida. Este aceite não é uma assinatura ICP-Brasil.")) return;
-  const { error } = await supabase.rpc("acknowledge_monthly_timesheet", {
-    p_member_id: member.id,
-    p_month_start: `${state.timesheetMonth}-01`,
-    p_expected_fingerprint: state.timesheetFingerprint,
+  const confirmation = "Confirmo que revisei o espelho deste mês e aceito o conteúdo identificado pelo hash exibido. O GISP Dot registrará a confirmação autenticada, o horário do servidor, o IP recebido pela plataforma e informações do navegador. "
+    + (includeLocation
+      ? "O navegador também solicitará a localização, se disponível; ela é opcional e a assinatura será registrada mesmo se for negada ou falhar. "
+      : "Optei por não compartilhar minha localização. ")
+    + "Entendo que este registro eletrônico não é uma assinatura qualificada ICP-Brasil e não garante, por si só, validade jurídica em qualquer contexto.";
+  if (!window.confirm(confirmation)) return;
+  const location = includeLocation
+    ? await captureSignatureLocation()
+    : { latitude: null, longitude: null, accuracyMeters: null, status: "not_requested" as const };
+  const { data, error } = await supabase.functions.invoke("sign-timesheet", {
+    body: {
+      member_id: member.id,
+      month_start: `${state.timesheetMonth}-01`,
+      expected_fingerprint: state.timesheetFingerprint,
+      location_status: location.status,
+      latitude: location.latitude,
+      longitude: location.longitude,
+      accuracy_meters: location.accuracyMeters,
+    },
   });
   if (error) {
     console.error("Could not sign monthly timesheet", error);
+    if (error instanceof FunctionsHttpError) {
+      const details = await error.context.json().catch(() => null) as { message?: string } | null;
+      feedback(details?.message || "A plataforma recusou o registro do aceite.", "error");
+      return;
+    }
+    if (error instanceof FunctionsRelayError) {
+      feedback("Não foi possível iniciar a função de assinatura. Publique a Edge Function sign-timesheet.", "error");
+      return;
+    }
+    if (error instanceof FunctionsFetchError) {
+      feedback("Não foi possível conectar à função de assinatura. Verifique a rede e tente novamente.", "error");
+      return;
+    }
     feedback(errorText(error, "Não foi possível registrar o aceite do espelho."), "error");
     return;
   }
+  if (!data || typeof data.signature_id !== "string") {
+    console.error("Signature endpoint returned an invalid response", data);
+    feedback("A plataforma não confirmou o registro da assinatura. Atualize o espelho antes de tentar novamente.", "error");
+    return;
+  }
   await loadTimesheet();
-  showToast("Aceite do espelho registrado.");
+  showToast("Registro eletrônico do espelho confirmado.");
 }
 
 async function handleForm(form: HTMLFormElement): Promise<void> {
@@ -3029,7 +3119,7 @@ root.addEventListener("click", (event) => {
   } else if (action === "download-timesheet") {
     downloadTimesheetCsv();
   } else if (action === "sign-timesheet") {
-    void signMonthlyTimesheet();
+    void signMonthlyTimesheet(target.dataset.withLocation === "true");
   } else if (action === "cancel-schedule-edit") {
     state.editingScheduleId = null;
     renderWorkspace();

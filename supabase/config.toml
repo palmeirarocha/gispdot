@@ -28,3 +28,6 @@ verify_jwt = true
 
 [functions.uazapi-webhook]
 verify_jwt = false
+
+[functions.sign-timesheet]
+verify_jwt = true

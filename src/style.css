@@ -170,6 +170,10 @@ tr:last-child td { border-bottom: 0; }
 .correction-form { display: grid; min-width: 240px; gap: 10px; padding: 12px; margin-top: 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .correction-form textarea { min-height: 68px; padding-top: 9px; resize: vertical; }
 .correction-review, .timesheet-signature { margin-top: 16px; }
+.signature-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.signature-evidence { display: grid; gap: 5px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); font-size: 10px; }
+.signature-evidence strong { font-size: 11px; }
+.signature-evidence span { overflow-wrap: anywhere; color: var(--muted); }
 .correction-item { display: grid; gap: 7px; padding: 14px 0; border-top: 1px solid var(--line); }
 .correction-item-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .correction-item-heading strong { font-size: 12px; }
