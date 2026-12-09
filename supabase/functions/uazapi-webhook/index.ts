@@ -63,6 +63,12 @@ function parseCommand(value: string): { action: string; linkCode: string | null 
   if (["INTERVALO", "INICIAR INTERVALO"].includes(command)) return { action: "break_start", linkCode: null };
   if (["RETORNO", "VOLTAR DO INTERVALO"].includes(command)) return { action: "break_end", linkCode: null };
   if (["SAIDA", "ENCERRAR", "ENCERRAR JORNADA"].includes(command)) return { action: "exit", linkCode: null };
+  if (["INICIAR HE", "INICIO HORA EXTRA", "INICIAR HORA EXTRA"].includes(command)) {
+    return { action: "overtime_start", linkCode: null };
+  }
+  if (["FIM HE", "SAIDA HORA EXTRA", "ENCERRAR HORA EXTRA"].includes(command)) {
+    return { action: "overtime_end", linkCode: null };
+  }
   if (["AJUDA", "OPCOES", "MENU"].includes(command)) return { action: "help", linkCode: null };
   return { action: "unknown", linkCode: null };
 }
@@ -135,12 +141,20 @@ Deno.serve(async (request) => {
   }
 
   const { action, linkCode } = parseCommand(text);
-  const { data: result, error: processError } = await adminClient.rpc("process_uazapi_message", {
-    p_message_id: messageId,
-    p_sender_number: sender,
-    p_action: action,
-    p_link_code: linkCode,
-  });
+  const { data: result, error: processError } = (
+    action === "overtime_start" || action === "overtime_end" || action === "help" || action === "unknown"
+  )
+    ? await adminClient.rpc("process_uazapi_extended_message", {
+      p_message_id: messageId,
+      p_sender_number: sender,
+      p_action: action,
+    })
+    : await adminClient.rpc("process_uazapi_message", {
+      p_message_id: messageId,
+      p_sender_number: sender,
+      p_action: action,
+      p_link_code: linkCode,
+    });
   if (processError) {
     console.error("Could not process Uazapi message", processError.code);
     return jsonResponse({ error: "message_processing_failed" }, 500);

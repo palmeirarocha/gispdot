@@ -5,7 +5,7 @@ import "./style.css";
 
 type Role = "admin" | "employee";
 type View = "overview" | "team" | "schedules" | "reports" | "whatsapp" | "profile" | "timesheet" | "adjustments" | "platform";
-type PunchType = "entry" | "break_start" | "break_end" | "exit";
+type PunchType = "entry" | "break_start" | "break_end" | "exit" | "overtime_start" | "overtime_end";
 type Company = {
   id: string;
   name: string;
@@ -73,8 +73,12 @@ type Schedule = {
   name: string;
   start_time: string;
   end_time: string;
+  shift_duration_minutes: number;
   break_duration_minutes: number;
   working_days: number[];
+  cycle_work_days: number | null;
+  cycle_rest_days: number | null;
+  cycle_start_date: string | null;
   is_active: boolean;
 };
 type PunchEvent = {
@@ -84,6 +88,7 @@ type PunchEvent = {
   event_type: PunchType;
   source: string;
   happened_at: string;
+  work_date: string;
   latitude: number | null;
   longitude: number | null;
   accuracy_meters: number | null;
@@ -100,6 +105,7 @@ type PunchCorrection = {
   id: string;
   company_id: string;
   member_id: string;
+  work_date: string;
   punch_event_id: string | null;
   original_event_type: PunchType | null;
   original_happened_at: string | null;
@@ -156,6 +162,7 @@ type PunchDayAssessment = {
   dateKey: string;
   events: TimesheetPunchEvent[];
   workedMinutes: number;
+  overtimeMinutes: number;
   status: string;
   expectedWorkDay: boolean | null;
   anomalies: string[];
@@ -532,13 +539,16 @@ function startOfLocalDay(dateKey: string, timezone: string): Date {
   return new Date(guess);
 }
 
-function dayRange(timezone: string): [string, string] {
+function dayRange(timezone: string, lookbackDays = 0): [string, string] {
   const todayKey = localDateKey(new Date(), timezone);
+  const startDay = new Date(`${todayKey}T00:00:00.000Z`);
+  startDay.setUTCDate(startDay.getUTCDate() - lookbackDays);
+  const startKey = startDay.toISOString().slice(0, 10);
   const tomorrow = new Date(`${todayKey}T00:00:00.000Z`);
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   const tomorrowKey = tomorrow.toISOString().slice(0, 10);
   return [
-    startOfLocalDay(todayKey, timezone).toISOString(),
+    startOfLocalDay(startKey, timezone).toISOString(),
     startOfLocalDay(tomorrowKey, timezone).toISOString(),
   ];
 }
@@ -752,7 +762,30 @@ function eventName(type: PunchType): string {
     break_start: "Intervalo iniciado",
     break_end: "Retorno do intervalo",
     exit: "Jornada encerrada",
+    overtime_start: "Início das horas extras",
+    overtime_end: "Saída das horas extras",
   })[type];
+}
+
+function scheduleEndLabel(schedule: Schedule): string {
+  const startsAt = schedule.start_time.slice(0, 5);
+  const endsAt = schedule.end_time.slice(0, 5);
+  const startMinutes = Number(startsAt.slice(0, 2)) * 60 + Number(startsAt.slice(3, 5));
+  const endsNextDay = startMinutes + schedule.shift_duration_minutes >= 1440;
+  return `${startsAt} — ${endsAt}${endsNextDay ? " (+1 dia)" : ""}`;
+}
+
+function schedulePatternLabel(schedule: Schedule): string {
+  if (schedule.cycle_work_days && schedule.cycle_rest_days && schedule.cycle_start_date) {
+    return `Ciclo ${schedule.cycle_work_days}x${schedule.cycle_rest_days} desde ${schedule.cycle_start_date}`;
+  }
+  return schedule.working_days.map((day) => ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][day]).join(", ");
+}
+
+function endTimeForDuration(startTime: string, durationMinutes: number): string {
+  const [hours, minutes] = startTime.slice(0, 5).split(":").map(Number);
+  const endMinutes = (hours * 60 + minutes + durationMinutes) % 1440;
+  return `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
 }
 
 function selfieCaptureModal(): string {
@@ -786,8 +819,9 @@ function memberStatus(member: Membership): { text: string; color: "green" | "ora
   if (member.status === "invited") return { text: "Convite enviado", color: "orange" };
   if (member.status === "suspended") return { text: "Suspenso", color: "red" };
   const latest = state.events.filter((event) => event.member_id === member.id).at(-1);
-  if (!latest || latest.event_type === "exit") return { text: "Sem registro", color: "gray" };
+  if (!latest || latest.event_type === "exit" || latest.event_type === "overtime_end") return { text: "Sem registro", color: "gray" };
   if (latest.event_type === "break_start") return { text: "Em intervalo", color: "orange" };
+  if (latest.event_type === "overtime_start") return { text: "Em hora extra", color: "green" };
   return { text: "Em expediente", color: "green" };
 }
 
@@ -860,20 +894,89 @@ function stateAfter(events: PunchEvent[]): PunchType | null {
 }
 
 function workedMinutes(events: PunchEvent[]): number {
-  let started: number | null = null;
-  let minutes = 0;
-  for (const event of events) {
+  return Math.floor(workIntervals(events).reduce((sum, interval) => sum + interval.minutes, 0));
+}
+
+type WorkInterval = { start: number; end: number; startType: PunchType; minutes: number };
+
+function workIntervals(events: PunchEvent[]): WorkInterval[] {
+  const intervals: WorkInterval[] = [];
+  let started: { at: number; type: PunchType } | null = null;
+  for (const event of [...events].sort((a, b) => a.happened_at.localeCompare(b.happened_at))) {
     const time = new Date(event.happened_at).getTime();
-    if (event.event_type === "entry" || event.event_type === "break_end") started = time;
-    if ((event.event_type === "break_start" || event.event_type === "exit") && started !== null) {
-      minutes += Math.max(0, time - started) / 60_000;
+    if (event.event_type === "entry" || event.event_type === "break_end" || event.event_type === "overtime_start") {
+      started = { at: time, type: event.event_type };
+    } else if (
+      (event.event_type === "break_start" || event.event_type === "exit" || event.event_type === "overtime_end")
+      && started
+    ) {
+      intervals.push({
+        start: started.at,
+        end: time,
+        startType: started.type,
+        minutes: Math.max(0, time - started.at) / 60_000,
+      });
       started = null;
     }
   }
-  if (started !== null && stateAfter(events) !== "break_start") {
-    minutes += Math.max(0, Date.now() - started) / 60_000;
+  if (started && stateAfter(events) !== "break_start") {
+    const end = Date.now();
+    intervals.push({
+      start: started.at,
+      end,
+      startType: started.type,
+      minutes: Math.max(0, end - started.at) / 60_000,
+    });
   }
-  return Math.floor(minutes);
+  return intervals;
+}
+
+function localDateTimeToUtc(dateKey: string, time: string, timezone: string): Date {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const [hour, minute] = time.slice(0, 5).split(":").map(Number);
+  const target = Date.UTC(year, month - 1, day, hour, minute);
+  let guess = target;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const parts = new Intl.DateTimeFormat("en", {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date(guess));
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const represented = Date.UTC(
+      Number(values.year), Number(values.month) - 1, Number(values.day),
+      Number(values.hour), Number(values.minute),
+    );
+    const correction = represented - target;
+    guess -= correction;
+    if (!correction) break;
+  }
+  return new Date(guess);
+}
+
+function isScheduledWorkDate(dateKey: string, schedule: Schedule): boolean {
+  if (schedule.cycle_work_days && schedule.cycle_rest_days && schedule.cycle_start_date) {
+    const date = Date.parse(`${dateKey}T00:00:00Z`);
+    const cycleStart = Date.parse(`${schedule.cycle_start_date}T00:00:00Z`);
+    const offset = Math.floor((date - cycleStart) / 86_400_000);
+    if (offset < 0) return false;
+    return offset % (schedule.cycle_work_days + schedule.cycle_rest_days) < schedule.cycle_work_days;
+  }
+  const weekday = new Date(`${dateKey}T12:00:00Z`).getUTCDay();
+  return schedule.working_days.includes(weekday);
+}
+
+function overtimeMinutes(events: PunchEvent[], schedule: Schedule | undefined, dateKey: string, timezone: string): number {
+  const intervals = workIntervals(events);
+  const explicitMinutes = intervals
+    .filter((interval) => interval.startType === "overtime_start")
+    .reduce((sum, interval) => sum + interval.minutes, 0);
+  if (!schedule) return Math.floor(explicitMinutes);
+  const scheduledStart = localDateTimeToUtc(dateKey, schedule.start_time, timezone).getTime();
+  const scheduledEnd = scheduledStart + schedule.shift_duration_minutes * 60_000;
+  const continuousMinutes = intervals
+    .filter((interval) => interval.startType !== "overtime_start" && interval.end > scheduledEnd)
+    .reduce((sum, interval) => sum + Math.max(0, interval.end - Math.max(interval.start, scheduledEnd)) / 60_000, 0);
+  return Math.floor(explicitMinutes + continuousMinutes);
 }
 
 function durationLabel(minutes: number): string {
@@ -883,14 +986,18 @@ function durationLabel(minutes: number): string {
 function adminOverview(): string {
   const active = state.members.filter((member) => member.status === "active");
   const invited = state.members.filter((member) => member.status === "invited").length;
+  const todayKey = localDateKey(new Date(), state.company!.timezone);
+  const todayEvents = state.events.filter((event) => event.work_date === todayKey);
   const working = active.filter((member) => {
     const status = memberStatus(member).text;
-    return status === "Em expediente" || status === "Em intervalo";
+    return status === "Em expediente" || status === "Em intervalo" || status === "Em hora extra";
   }).length;
-  const lateEvents = state.events.length;
+  const lateEvents = todayEvents.length;
   const rows = active.map((member) => {
     const status = memberStatus(member);
-    const personalEvents = state.events.filter((event) => event.member_id === member.id);
+    const memberEvents = state.events.filter((event) => event.member_id === member.id);
+    const workDate = memberEvents.at(-1)?.work_date;
+    const personalEvents = memberEvents.filter((event) => event.work_date === workDate);
     const entry = personalEvents.find((event) => event.event_type === "entry");
     const schedule = scheduleFor(member);
     return `<tr><td><div class="person-cell">${avatarMarkup(member.full_name, member.badgePhotoUrl)}<div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(schedule?.name ?? member.email)}</small></div></div></td>
@@ -899,15 +1006,15 @@ function adminOverview(): string {
   return `${heading(`Olá, ${escapeHtml(state.selectedMembership?.full_name.split(" ")[0] ?? "")} 👋`, `Resumo real da equipe para ${escapeHtml(dateLabel(state.company!.timezone))}.`, `<button class="button primary" type="button" data-view="team">${icon.plus}<span>Convidar colaborador</span></button>`)}
     <div class="grid metrics">
       ${metric("Colaboradores ativos", String(active.length), `${invited} convite(s) aguardando`, "users", "green")}
-      ${metric("Em expediente", String(working), "Com jornada iniciada hoje", "clock")}
+      ${metric("Em expediente", String(working), "Inclui turnos que atravessam a meia-noite", "clock")}
       ${metric("Marcações hoje", String(lateEvents), "Registros persistidos no sistema", "check", "green")}
       ${metric("Jornadas cadastradas", String(state.schedules.filter((schedule) => schedule.is_active).length), "Horários ativos da empresa", "chart", "orange")}
     </div>
     <div class="grid content-grid">
-      <section class="card table-card"><div class="table-heading"><div><h2>Equipe hoje</h2><p>Estado calculado pelas marcações do dia</p></div><button class="button subtle" type="button" data-view="team">Ver equipe</button></div>
+      <section class="card table-card"><div class="table-heading"><div><h2>Equipe hoje</h2><p>Estado calculado pelo turno operacional, inclusive após meia-noite</p></div><button class="button subtle" type="button" data-view="team">Ver equipe</button></div>
         <div class="table-wrap"><table><thead><tr><th>COLABORADOR</th><th>ENTRADA</th><th>HORAS TRABALHADAS</th><th>STATUS</th></tr></thead><tbody>${rows || `<tr><td colspan="4"><div class="empty-state">Ainda não há colaboradores cadastrados.</div></td></tr>`}</tbody></table></div>
       </section>
-      <section class="card"><div class="card-heading"><div><h2>Marcações recentes</h2><p>Registros de hoje, por horário local</p></div></div>${eventsTable(state.events.slice(-6), state.members, state.company!.timezone, true)}</section>
+      <section class="card"><div class="card-heading"><div><h2>Marcações recentes</h2><p>Registros do turno iniciado hoje</p></div></div>${eventsTable(todayEvents.slice(-6), state.members, state.company!.timezone, true)}</section>
     </div>`;
 }
 
@@ -919,17 +1026,27 @@ function punchControls(events: PunchEvent[]): string {
   if (last === "entry") return `${punchButton("break_start", "Iniciar intervalo", icon.pause)}${punchButton("exit", "Encerrar jornada", icon.check, true)}`;
   if (last === "break_start") return punchButton("break_end", "Voltar do intervalo", icon.play, true);
   if (last === "break_end") return `${punchButton("break_start", "Iniciar intervalo", icon.pause)}${punchButton("exit", "Encerrar jornada", icon.check, true)}`;
+  if (last === "exit") {
+    return `${punchButton("overtime_start", "Iniciar horas extras", icon.play)}${punchButton("entry", "Iniciar nova jornada", icon.play, true)}`;
+  }
+  if (last === "overtime_start") return punchButton("overtime_end", "Encerrar horas extras", icon.check, true);
+  if (last === "overtime_end") return punchButton("entry", "Iniciar nova jornada", icon.play, true);
   return `<button class="button subtle" type="button" disabled>${icon.check}Jornada encerrada</button>`;
 }
 
 function employeeOverview(): string {
   const membership = state.selectedMembership!;
-  const events = state.events.filter((event) => event.member_id === membership.id);
+  const memberEvents = state.events.filter((event) => event.member_id === membership.id);
+  const currentWorkDate = memberEvents.at(-1)?.work_date;
+  const events = memberEvents.filter((event) => event.work_date === currentWorkDate);
   const last = stateAfter(events);
   const schedule = scheduleFor(membership);
   const statusText = last === "entry" || last === "break_end"
     ? "Jornada em andamento"
-    : last === "break_start" ? "Em intervalo" : last === "exit" ? "Jornada encerrada" : "Aguardando registro";
+    : last === "break_start" ? "Em intervalo"
+      : last === "overtime_start" ? "Em horas extras"
+        : last === "exit" || last === "overtime_end" ? "Jornada encerrada"
+          : "Aguardando registro";
   const total = workedMinutes(events);
   return `${heading(`Olá, ${escapeHtml(membership.full_name.split(" ")[0])} 👋`, `Sua jornada para ${escapeHtml(dateLabel(state.company!.timezone))}.`)}
     <div class="grid employee-grid">
@@ -940,16 +1057,17 @@ function employeeOverview(): string {
         <p class="location-notice">O GISP Dot solicita sua localização somente ao registrar o ponto. Se ela não estiver disponível ou você negar a permissão, a marcação será registrada sem coordenadas.${state.company?.selfie_capture_enabled ? " A selfie é opcional; você pode registrar sem foto." : ""}</p>
       </section>
       <section class="card"><div class="card-heading"><div><h2>Resumo de hoje</h2><p>Calculado pelas suas marcações</p></div><span class="metric-icon">${icon.chart}</span></div>
-        <div class="summary-list"><div class="summary-line"><span>Jornada</span><strong>${schedule ? `${escapeHtml(schedule.start_time.slice(0, 5))} — ${escapeHtml(schedule.end_time.slice(0, 5))}` : "Não vinculada"}</strong></div>
+        <div class="summary-list"><div class="summary-line"><span>Jornada prevista</span><strong>${schedule ? escapeHtml(scheduleEndLabel(schedule)) : "Não vinculada"}</strong></div>
           <div class="summary-line"><span>Horas trabalhadas</span><strong>${escapeHtml(durationLabel(total))}</strong></div>
+          <div class="summary-line"><span>Horas extras para revisão</span><strong>${escapeHtml(durationLabel(overtimeMinutes(events, schedule, currentWorkDate ?? localDateKey(new Date(), state.company!.timezone), state.company!.timezone)))}</strong></div>
           <div class="summary-line"><span>Intervalo previsto</span><strong>${schedule ? `${schedule.break_duration_minutes} min` : "—"}</strong></div>
-          <div class="summary-line"><span>Marcações hoje</span><strong>${events.length}</strong></div></div>
+        <div class="summary-line"><span>Marcações no turno</span><strong>${events.length}</strong></div></div>
       </section>
       <section class="card"><div class="card-heading"><div><h2>Marcações de hoje</h2><p>Histórico sincronizado com a empresa</p></div>${pill(`${events.length} ${events.length === 1 ? "registro" : "registros"}`, "gray")}</div>
         ${events.length ? `<div class="timeline">${[...events].reverse().map((event) => `<div class="timeline-item"><span class="timeline-dot"></span><div><strong>${escapeHtml(eventName(event.event_type))}</strong><small>${escapeHtml(event.source === "whatsapp" ? "WhatsApp" : "Registrado pelo sistema")} · ${locationReference(event)}${selfieLink(event)}</small></div><time>${escapeHtml(timeLabel(event.happened_at, state.company!.timezone))}</time></div>`).join("")}</div>` : `<div class="empty-state">Sua primeira marcação do dia aparecerá aqui.</div>`}
       </section>
       <section class="card"><div class="card-heading"><div><h2>Jornada vinculada</h2><p>Horários definidos pela administração</p></div></div>
-        ${schedule ? `<div class="summary-list"><div class="summary-line"><span>Nome</span><strong>${escapeHtml(schedule.name)}</strong></div><div class="summary-line"><span>Horário</span><strong>${escapeHtml(schedule.start_time.slice(0, 5))} — ${escapeHtml(schedule.end_time.slice(0, 5))}</strong></div><div class="summary-line"><span>Intervalo</span><strong>${schedule.break_duration_minutes} minutos</strong></div><div class="summary-line"><span>Dias da semana</span><strong>${escapeHtml(schedule.working_days.map((day) => ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][day]).join(", "))}</strong></div></div>` : `<div class="empty-state">A administração ainda não vinculou uma jornada à sua conta.</div>`}
+        ${schedule ? `<div class="summary-list"><div class="summary-line"><span>Nome</span><strong>${escapeHtml(schedule.name)}</strong></div><div class="summary-line"><span>Horário previsto</span><strong>${escapeHtml(scheduleEndLabel(schedule))} · ${schedule.shift_duration_minutes / 60}h</strong></div><div class="summary-line"><span>Intervalo</span><strong>${schedule.break_duration_minutes} minutos</strong></div><div class="summary-line"><span>Escala</span><strong>${escapeHtml(schedulePatternLabel(schedule))}</strong></div></div>` : `<div class="empty-state">A administração ainda não vinculou uma jornada à sua conta.</div>`}
       </section>
     </div>`;
 }
@@ -1181,23 +1299,33 @@ function profileView(): string {
 
 function scheduleFormFields(schedule?: Schedule): string {
   const prefix = schedule ? `edit-schedule-${schedule.id}` : "schedule";
+  const isCycle = Boolean(schedule?.cycle_work_days);
+  const cycleStart = schedule?.cycle_start_date
+    ?? localDateKey(new Date(), state.company?.timezone ?? "America/Sao_Paulo");
   return `<div class="form-grid">
       <div class="field"><label for="${prefix}-name">Nome</label><input class="input" id="${prefix}-name" name="name" minlength="2" maxlength="80" value="${escapeHtml(schedule?.name ?? "")}" required></div>
       <div class="field"><label for="${prefix}-break">Intervalo (minutos)</label><input class="input" id="${prefix}-break" name="break_duration_minutes" type="number" min="0" max="300" value="${schedule?.break_duration_minutes ?? 60}" required></div>
       <div class="field"><label for="${prefix}-start">Entrada prevista</label><input class="input" id="${prefix}-start" name="start_time" type="time" value="${escapeHtml(schedule?.start_time.slice(0, 5) ?? "09:00")}" required></div>
-      <div class="field"><label for="${prefix}-end">Saída prevista</label><input class="input" id="${prefix}-end" name="end_time" type="time" value="${escapeHtml(schedule?.end_time.slice(0, 5) ?? "18:00")}" required></div>
+      <div class="field"><label for="${prefix}-duration">Duração da jornada (horas)</label><input class="input" id="${prefix}-duration" name="shift_duration_hours" type="number" min="1" max="24" step="0.25" value="${schedule ? schedule.shift_duration_minutes / 60 : 8}" required></div>
     </div>
-    <div class="field"><label>Dias de trabalho</label><div class="check-days">${["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((day, index) => `<label class="check-day"><input type="checkbox" name="working_days" value="${index}" ${schedule ? (schedule.working_days.includes(index) ? "checked" : "") : (index > 0 && index < 6 ? "checked" : "")}>${day}</label>`).join("")}</div></div>`;
+    <div class="field"><label for="${prefix}-pattern">Modelo da escala</label><select class="select" id="${prefix}-pattern" name="pattern_type" data-schedule-pattern><option value="weekly" ${isCycle ? "" : "selected"}>Dias fixos da semana</option><option value="cycle" ${isCycle ? "selected" : ""}>Ciclo de trabalho e folga</option></select></div>
+    <div class="field" data-schedule-weekly ${isCycle ? "hidden" : ""}><label>Dias de trabalho</label><div class="check-days">${["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((day, index) => `<label class="check-day"><input type="checkbox" name="working_days" value="${index}" ${schedule ? (schedule.working_days.includes(index) ? "checked" : "") : (index > 0 && index < 6 ? "checked" : "")}>${day}</label>`).join("")}</div></div>
+    <div class="form-grid" data-schedule-cycle ${isCycle ? "" : "hidden"}>
+      <div class="field"><label for="${prefix}-cycle-work">Dias consecutivos de trabalho</label><input class="input" id="${prefix}-cycle-work" name="cycle_work_days" type="number" min="1" max="31" value="${schedule?.cycle_work_days ?? 1}" ${isCycle ? "required" : ""}></div>
+      <div class="field"><label for="${prefix}-cycle-rest">Dias consecutivos de folga</label><input class="input" id="${prefix}-cycle-rest" name="cycle_rest_days" type="number" min="1" max="31" value="${schedule?.cycle_rest_days ?? 1}" ${isCycle ? "required" : ""}></div>
+      <div class="field"><label for="${prefix}-cycle-start">Primeiro dia trabalhado do ciclo</label><input class="input" id="${prefix}-cycle-start" name="cycle_start_date" type="date" value="${escapeHtml(cycleStart)}" ${isCycle ? "required" : ""}></div>
+    </div>
+    <p class="photo-help">Exemplo 12x36: duração de 12 horas, 1 dia trabalhado e 1 de folga; informe a data do primeiro plantão. A configuração apenas organiza a escala e não valida sua legalidade.</p>`;
 }
 
 function schedulesView(): string {
   const scheduleRows = state.schedules.map((schedule) => {
     const assigned = state.members.filter((member) => member.schedule_id === schedule.id).length;
-    const days = schedule.working_days.map((day) => ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][day]).join(", ");
+    const days = schedulePatternLabel(schedule);
     const editForm = state.editingScheduleId === schedule.id
       ? `<tr><td colspan="6"><form class="schedule-edit-form" data-form="update-schedule" data-schedule-id="${escapeHtml(schedule.id)}">${scheduleFormFields(schedule)}<div class="schedule-edit-actions"><button class="button primary" type="submit">Salvar alterações</button><button class="button" type="button" data-action="cancel-schedule-edit">Cancelar</button></div></form></td></tr>`
       : "";
-    return `<tr><td><strong>${escapeHtml(schedule.name)}</strong>${schedule.is_active ? "" : `<small class="table-subtext">Arquivada</small>`}</td><td>${escapeHtml(days)}</td><td>${escapeHtml(schedule.start_time.slice(0, 5))} — ${escapeHtml(schedule.end_time.slice(0, 5))}</td><td>${schedule.break_duration_minutes} min</td><td>${assigned}</td><td><div class="schedule-actions"><button class="button" type="button" data-action="edit-schedule" data-schedule-id="${escapeHtml(schedule.id)}">Editar</button><button class="button ${schedule.is_active ? "" : "subtle"}" type="button" data-action="${schedule.is_active ? "archive-schedule" : "restore-schedule"}" data-schedule-id="${escapeHtml(schedule.id)}">${schedule.is_active ? "Arquivar" : "Reativar"}</button></div></td></tr>${editForm}`;
+    return `<tr><td><strong>${escapeHtml(schedule.name)}</strong>${schedule.is_active ? "" : `<small class="table-subtext">Arquivada</small>`}</td><td>${escapeHtml(days)}</td><td>${escapeHtml(scheduleEndLabel(schedule))} · ${schedule.shift_duration_minutes / 60}h</td><td>${schedule.break_duration_minutes} min</td><td>${assigned}</td><td><div class="schedule-actions"><button class="button" type="button" data-action="edit-schedule" data-schedule-id="${escapeHtml(schedule.id)}">Editar</button><button class="button ${schedule.is_active ? "" : "subtle"}" type="button" data-action="${schedule.is_active ? "archive-schedule" : "restore-schedule"}" data-schedule-id="${escapeHtml(schedule.id)}">${schedule.is_active ? "Arquivar" : "Reativar"}</button></div></td></tr>${editForm}`;
   }).join("");
   return `${heading("Jornadas", "Cadastre horários reais e vincule-os aos colaboradores.")}
     <section class="card"><div class="card-heading"><div><h2>Nova jornada</h2><p>Os horários serão associados à empresa atual.</p></div></div>
@@ -1213,14 +1341,16 @@ function schedulesView(): string {
 
 function reportsView(): string {
   const active = state.members.filter((member) => member.status === "active");
-  const minutes = active.reduce((sum, member) => sum + workedMinutes(state.events.filter((event) => event.member_id === member.id)), 0);
+  const todayKey = localDateKey(new Date(), state.company!.timezone);
+  const todayEvents = state.events.filter((event) => event.work_date === todayKey);
+  const minutes = active.reduce((sum, member) => sum + workedMinutes(todayEvents.filter((event) => event.member_id === member.id)), 0);
   const rows = active.map((member) => {
-    const events = state.events.filter((event) => event.member_id === member.id);
+    const events = todayEvents.filter((event) => event.member_id === member.id);
     const start = events.find((event) => event.event_type === "entry");
     return `<tr><td><div class="person-cell">${avatarMarkup(member.full_name, member.badgePhotoUrl)}<div><strong>${escapeHtml(member.full_name)}</strong><small>${escapeHtml(member.email)}</small></div></div></td><td>${start ? escapeHtml(timeLabel(start.happened_at, state.company!.timezone)) : "—"}</td><td>${escapeHtml(durationLabel(workedMinutes(events)))}</td><td>${events.length}</td></tr>`;
   }).join("");
   return `${heading("Relatório diário", `Dados reais de ${escapeHtml(dateLabel(state.company!.timezone))}.`)}
-    <div class="grid metrics">${metric("Horas trabalhadas", durationLabel(minutes), "Soma das marcações de hoje", "clock")}${metric("Colaboradores ativos", String(active.length), "Membros ativos da organização", "users", "green")}${metric("Marcações registradas", String(state.events.length), "Eventos imutáveis no sistema", "check")}${metric("Convites pendentes", String(state.members.filter((member) => member.status === "invited").length), "Aguardando aceite", "chart", "orange")}</div>
+    <div class="grid metrics">${metric("Horas trabalhadas", durationLabel(minutes), "Soma dos turnos iniciados hoje", "clock")}${metric("Colaboradores ativos", String(active.length), "Membros ativos da organização", "users", "green")}${metric("Marcações registradas", String(todayEvents.length), "Eventos imutáveis no sistema", "check")}${metric("Convites pendentes", String(state.members.filter((member) => member.status === "invited").length), "Aguardando aceite", "chart", "orange")}</div>
     <section class="card table-card"><div class="table-heading"><div><h2>Detalhamento por colaborador</h2><p>Apurado pelas marcações armazenadas no banco</p></div></div>
       <div class="table-wrap"><table><thead><tr><th>COLABORADOR</th><th>ENTRADA</th><th>HORAS TRABALHADAS</th><th>MARCAÇÕES</th></tr></thead><tbody>${rows || `<tr><td colspan="4"><div class="empty-state">Não há dados para este dia.</div></td></tr>`}</tbody></table></div></section>
     <div class="alert" style="margin-top:16px">Este é um resumo operacional inicial; ainda não substitui espelho de ponto ou relatório trabalhista validado.</div>`;
@@ -1259,9 +1389,11 @@ function whatsappView(): string {
         <tr><td><code>INTERVALO</code></td><td>Iniciar o intervalo</td></tr>
         <tr><td><code>RETORNO</code></td><td>Voltar do intervalo</td></tr>
         <tr><td><code>SAÍDA</code></td><td>Encerrar a jornada</td></tr>
+        <tr><td><code>INICIAR HE</code></td><td>Iniciar um bloco separado de horas extras após a saída normal</td></tr>
+        <tr><td><code>FIM HE</code></td><td>Encerrar o bloco de horas extras</td></tr>
         <tr><td><code>AJUDA</code></td><td>Mostrar as opções</td></tr>
       </tbody></table></div>
-      <p class="platform-note">As marcações seguem as mesmas regras de sequência e empresa ativa do ponto web. O WhatsApp não envia localização GPS.</p>
+      <p class="platform-note">Para HE contínua, registre a saída ao terminar o turno. Para HE separada, registre SAÍDA, faça o intervalo e use INICIAR HE ao retornar; use FIM HE no encerramento. As marcações seguem a mesma sequência do ponto web. O WhatsApp não envia localização GPS.</p>
     </section>`;
 }
 
@@ -1352,6 +1484,7 @@ type TimesheetDay = {
   dateKey: string;
   events: TimesheetPunchEvent[];
   workedMinutes: number;
+  overtimeMinutes: number;
   status: string;
   expectedWorkDay: boolean | null;
   anomalies: string[];
@@ -1374,7 +1507,7 @@ function timesheetDays(): TimesheetDay[] {
   const schedule = scheduleFor(member);
   const eventsByDate = new Map<string, TimesheetPunchEvent[]>();
   for (const event of state.timesheetEvents) {
-    const dateKey = localDateKey(new Date(event.happened_at), timezone);
+    const dateKey = event.work_date || localDateKey(new Date(event.happened_at), timezone);
     const dayEvents = eventsByDate.get(dateKey) ?? [];
     dayEvents.push(event);
     eventsByDate.set(dateKey, dayEvents);
@@ -1383,20 +1516,26 @@ function timesheetDays(): TimesheetDay[] {
   return Array.from({ length: dayCount }, (_, index) => {
     const dateKey = `${state.timesheetMonth}-${String(index + 1).padStart(2, "0")}`;
     const events = (eventsByDate.get(dateKey) ?? []).sort((a, b) => a.happened_at.localeCompare(b.happened_at));
-    const weekday = new Date(`${dateKey}T12:00:00Z`).getUTCDay();
-    const expectedWorkDay = schedule ? schedule.working_days.includes(weekday) : null;
+    const expectedWorkDay = schedule ? isScheduledWorkDate(dateKey, schedule) : null;
     const anomalies: string[] = [];
     const expectedNext: Record<PunchType, PunchType[]> = {
       entry: ["break_start", "exit"],
       break_start: ["break_end"],
       break_end: ["break_start", "exit"],
-      exit: [],
+      exit: ["entry", "overtime_start"],
+      overtime_start: ["overtime_end"],
+      overtime_end: ["entry"],
     };
     if (expectedWorkDay && events.length && events[0].event_type !== "entry") {
       anomalies.push("Entrada não registrada");
     }
     for (let i = 1; i < events.length; i += 1) {
       if (!expectedNext[events[i - 1].event_type].includes(events[i].event_type)) {
+        if (events[i].event_type === "overtime_end" && events[i - 1].event_type !== "overtime_start") {
+          anomalies.push("Início das horas extras não registrado");
+        } else if (events[i - 1].event_type === "overtime_start" && events[i].event_type !== "overtime_end") {
+          anomalies.push("Saída das horas extras não registrada");
+        }
         anomalies.push("Sequência de marcações inconsistente");
         break;
       }
@@ -1410,7 +1549,7 @@ function timesheetDays(): TimesheetDay[] {
         && !events.some((event) => event.event_type === "break_end")) {
         anomalies.push("Retorno do intervalo não registrado");
       }
-      if (dateKey < currentDate && events.at(-1)?.event_type !== "exit") {
+      if (dateKey < currentDate && !["exit", "overtime_end"].includes(events.at(-1)?.event_type ?? "")) {
         anomalies.push("Saída não registrada");
       }
       if (schedule) {
@@ -1434,19 +1573,8 @@ function timesheetDays(): TimesheetDay[] {
     } else if (expectedWorkDay && !events.length && dateKey < currentDate) {
       anomalies.push("Jornada prevista sem marcações");
     }
-    let started: number | null = null;
-    let minutes = 0;
-    for (const event of events) {
-      const timestamp = new Date(event.happened_at).getTime();
-      if (event.event_type === "entry" || event.event_type === "break_end") started = timestamp;
-      if ((event.event_type === "break_start" || event.event_type === "exit") && started !== null) {
-        minutes += Math.max(0, timestamp - started) / 60_000;
-        started = null;
-      }
-    }
-    if (started !== null && events.at(-1)?.event_type !== "break_start" && dateKey === currentDate) {
-      minutes += Math.max(0, Date.now() - started) / 60_000;
-    }
+    const minutes = workedMinutes(events);
+    const extraMinutes = overtimeMinutes(events, schedule, dateKey, timezone);
     const lastEvent = events.at(-1)?.event_type;
     const status = expectedWorkDay === false && !events.length ? "Folga / sem jornada prevista"
       : expectedWorkDay === null && !events.length ? "Jornada não definida"
@@ -1454,9 +1582,10 @@ function timesheetDays(): TimesheetDay[] {
           : !events.length && dateKey === currentDate ? "Aguardando registro"
             : !events.length ? "Ponto não registrado"
               : anomalies.length ? "Revisar ajustes"
-                : lastEvent === "exit" ? "Encerrado"
+                : lastEvent === "exit" || lastEvent === "overtime_end" ? "Encerrado"
+                  : lastEvent === "overtime_start" ? "Em horas extras"
                   : lastEvent === "break_start" ? "Em intervalo" : "Em andamento";
-    return { dateKey, events, workedMinutes: Math.floor(minutes), status, expectedWorkDay, anomalies };
+    return { dateKey, events, workedMinutes: minutes, overtimeMinutes: extraMinutes, status, expectedWorkDay, anomalies };
   });
 }
 
@@ -1495,6 +1624,8 @@ function punchCorrectionForm(event: TimesheetPunchEvent): string {
         <option value="break_start" ${event.event_type === "break_start" ? "selected" : ""}>Início do intervalo</option>
         <option value="break_end" ${event.event_type === "break_end" ? "selected" : ""}>Retorno do intervalo</option>
         <option value="exit" ${event.event_type === "exit" ? "selected" : ""}>Saída</option>
+        <option value="overtime_start" ${event.event_type === "overtime_start" ? "selected" : ""}>Início das horas extras</option>
+        <option value="overtime_end" ${event.event_type === "overtime_end" ? "selected" : ""}>Saída das horas extras</option>
       </select></div>
       <div class="field"><label>Data e horário corretos</label><input class="input" type="datetime-local" name="local_happened_at" value="${escapeHtml(localDateTimeInput(event.happened_at, state.company!.timezone))}" required></div>
       <div class="field"><label>Motivo da correção</label><textarea class="input" name="reason" minlength="5" maxlength="500" required></textarea></div>
@@ -1512,6 +1643,8 @@ function missingPunchForm(dateKey: string): string {
         <option value="break_start">Início do intervalo</option>
         <option value="break_end">Retorno do intervalo</option>
         <option value="exit">Saída</option>
+        <option value="overtime_start">Início das horas extras</option>
+        <option value="overtime_end">Saída das horas extras</option>
       </select></div>
       <div class="field"><label>Data e horário</label><input class="input" type="datetime-local" name="local_happened_at" value="${escapeHtml(`${dateKey}T${defaultTime}`)}" required></div>
       <div class="field"><label>Motivo da proposta</label><textarea class="input" name="reason" minlength="5" maxlength="500" required></textarea></div>
@@ -1632,14 +1765,14 @@ function timesheetView(): string {
         ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>`
         : `<section class="card timesheet-report" id="timesheet-report">
           <div class="timesheet-report-heading"><div class="brand-name">GISP <span>Dot</span></div><div><h2>Espelho mensal de ponto</h2><p>${escapeHtml(state.company?.name ?? "")} · ${escapeHtml(member.full_name)} · ${escapeHtml(state.timesheetMonth)}</p></div></div>
-          <div class="table-wrap timesheet-table-wrap"><table class="timesheet-table"><thead><tr><th>DATA</th><th>ENTRADA</th><th>INTERVALO</th><th>RETORNO</th><th>SAÍDA</th><th>TEMPO APURADO</th><th>SITUAÇÃO</th></tr></thead><tbody>${days.map((day) => {
+          <div class="table-wrap timesheet-table-wrap"><table class="timesheet-table"><thead><tr><th>DATA DO TURNO</th><th>ENTRADA</th><th>INTERVALO</th><th>RETORNO</th><th>SAÍDA</th><th>INÍCIO HE</th><th>SAÍDA HE</th><th>TEMPO APURADO</th><th>HE PARA REVISÃO</th><th>SITUAÇÃO</th></tr></thead><tbody>${days.map((day) => {
             const times = (type: PunchType) => day.events.filter((event) => event.event_type === type)
               .map((event) => timeLabel(event.happened_at, state.company!.timezone)).join(" · ") || "—";
             const statusColor = day.anomalies.length ? "orange" : day.status.includes("Folga") ? "gray" : "green";
-            return `<tr><td>${escapeHtml(dateLabelForKey(day.dateKey, state.company!.timezone))}</td><td>${escapeHtml(times("entry"))}</td><td>${escapeHtml(times("break_start"))}</td><td>${escapeHtml(times("break_end"))}</td><td>${escapeHtml(times("exit"))}</td><td>${day.workedMinutes ? escapeHtml(durationLabel(day.workedMinutes)) : "—"}</td><td>${pill(day.status, statusColor)}</td></tr>`;
+            return `<tr><td>${escapeHtml(dateLabelForKey(day.dateKey, state.company!.timezone))}</td><td>${escapeHtml(times("entry"))}</td><td>${escapeHtml(times("break_start"))}</td><td>${escapeHtml(times("break_end"))}</td><td>${escapeHtml(times("exit"))}</td><td>${escapeHtml(times("overtime_start"))}</td><td>${escapeHtml(times("overtime_end"))}</td><td>${day.workedMinutes ? escapeHtml(durationLabel(day.workedMinutes)) : "—"}</td><td>${day.overtimeMinutes ? escapeHtml(durationLabel(day.overtimeMinutes)) : "—"}</td><td>${pill(day.status, statusColor)}</td></tr>`;
           }).join("")}</tbody></table></div>
           ${state.attendanceAdjustments.some((adjustment) => adjustment.status === "accepted") ? `<section class="accepted-adjustments"><h3>Lançamentos aceitos</h3>${state.attendanceAdjustments.filter((adjustment) => adjustment.status === "accepted").map((adjustment) => `<div class="adjustment-event"><span>${escapeHtml(dateLabelForKey(adjustment.work_date, state.company!.timezone))} · ${escapeHtml(adjustmentLabels[adjustment.adjustment_type])} · ${escapeHtml(durationLabel(adjustment.minutes))}</span><small>${escapeHtml(adjustment.reason)}</small></div>`).join("")}</section>` : ""}
-          <p class="timesheet-disclaimer">Relatório informativo gerado a partir das marcações registradas e das correções aceitas. O aceite eletrônico simples não equivale a assinatura certificada nem substitui documento trabalhista validado.</p>
+          <p class="timesheet-disclaimer">“HE para revisão” é uma apuração operacional de minutos, não calcula adicional, pagamento ou saldo legal. Valide regras aplicáveis com a assessoria de RH/jurídica. O aceite eletrônico simples não equivale a assinatura certificada nem substitui documento trabalhista validado.</p>
         </section>`;
   return `${heading("Espelho de ponto", "Consulte os horários do mês e o aceite do espelho.")}${filter}${state.timesheetError && !member ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>` : ""}${report}${member && !state.timesheetLoading && !state.timesheetError && (member.user_id === state.user?.id || isAdmin) ? timesheetSignatureView(member) : ""}`;
 }
@@ -1675,7 +1808,7 @@ function adjustmentsView(): string {
             && day.anomalies.some((anomaly) => anomaly.includes("não registrada") || anomaly.includes("sem marcações"))
             && !state.timesheetCorrections.some((item) => !item.punch_event_id
               && item.status === "pending"
-              && localDateKey(new Date(item.proposed_happened_at), state.company!.timezone) === day.dateKey);
+              && item.work_date === day.dateKey);
           const eventItems = day.events.map((event) => `<div class="adjustment-event"><span><strong>${escapeHtml(eventName(event.event_type))}</strong> · ${escapeHtml(timeLabel(event.happened_at, state.company!.timezone))}${event.correction_id ? " · corrigido após aceite" : ""}${selfieLink(event)}</span>${isAdmin && event.original_happened_at && !state.timesheetCorrections.some((item) => item.punch_event_id === event.id && item.status === "pending") ? punchCorrectionForm(event) : ""}</div>`).join("");
           const anomalyList = day.anomalies.length
             ? `<ul class="anomaly-list">${day.anomalies.map((anomaly) => `<li>${escapeHtml(anomaly)}</li>`).join("")}</ul>`
@@ -1732,18 +1865,21 @@ async function loadTimesheet(): Promise<void> {
     Number(state.timesheetMonth.slice(5, 7)),
     1,
   )).toISOString().slice(0, 10);
+  const eventStart = new Date(new Date(start).getTime() - 36 * 60 * 60_000).toISOString();
+  const eventEnd = new Date(new Date(end).getTime() + 36 * 60 * 60_000).toISOString();
   const [eventsResult, correctionsResult, adjustmentsResult, signaturesResult, fingerprintResult] = await Promise.all([
-    supabase.rpc("get_effective_punch_events", {
+    supabase.rpc("get_effective_punch_events_with_work_date", {
       p_company_id: state.company.id,
       p_member_id: state.selectedMembership?.role === "admin" ? member.id : null,
-      p_start: start,
-      p_end: end,
+      p_start: eventStart,
+      p_end: eventEnd,
     }),
     supabase.from("punch_corrections")
-      .select("id,company_id,member_id,punch_event_id,original_event_type,original_happened_at,proposed_event_type,proposed_happened_at,reason,status,proposed_by,created_at,decided_at,employee_response")
+      .select("id,company_id,member_id,punch_event_id,work_date,original_event_type,original_happened_at,proposed_event_type,proposed_happened_at,reason,status,proposed_by,created_at,decided_at,employee_response")
       .eq("company_id", state.company.id)
       .eq("member_id", member.id)
-      .or(`and(original_happened_at.gte.${start},original_happened_at.lt.${end}),and(proposed_happened_at.gte.${start},proposed_happened_at.lt.${end})`)
+      .gte("work_date", monthStart)
+      .lt("work_date", monthEnd)
       .order("created_at", { ascending: false }),
     supabase.from("attendance_adjustments")
       .select("id,company_id,member_id,work_date,adjustment_type,minutes,reason,status,proposed_by,created_at,decided_at,employee_response")
@@ -1787,14 +1923,15 @@ function downloadTimesheetCsv(): void {
   if (!member || state.timesheetLoading || state.timesheetError) return;
   const days = timesheetDays();
   const lines = [
-    ["Data", "Colaborador", "Entrada", "Intervalo", "Retorno", "Saída", "Tempo apurado", "Situação", "Lançamentos manuais aceitos"],
+    ["Data do turno", "Colaborador", "Entrada", "Intervalo", "Retorno", "Saída", "Início HE", "Saída HE", "Tempo apurado", "HE para revisão", "Situação", "Lançamentos manuais aceitos"],
     ...days.map((day) => [
       dateLabelForKey(day.dateKey, state.company!.timezone),
       member.full_name,
-      ...(["entry", "break_start", "break_end", "exit"] as const).map((type) =>
+      ...(["entry", "break_start", "break_end", "exit", "overtime_start", "overtime_end"] as const).map((type) =>
         day.events.filter((event) => event.event_type === type)
           .map((event) => timeLabel(event.happened_at, state.company!.timezone)).join(" | ")),
       day.events.length ? durationLabel(day.workedMinutes) : "",
+      day.overtimeMinutes ? durationLabel(day.overtimeMinutes) : "",
       day.status,
       state.attendanceAdjustments.filter((adjustment) => adjustment.work_date === day.dateKey && adjustment.status === "accepted")
         .map((adjustment) => `${adjustmentLabels[adjustment.adjustment_type]}: ${durationLabel(adjustment.minutes)} (${adjustment.reason})`)
@@ -2195,9 +2332,9 @@ async function loadWorkspace(membership: Membership): Promise<void> {
       photoLoadWarning = true;
     }
   }
-  const [start, end] = dayRange(state.company.timezone);
+  const [start, end] = dayRange(state.company.timezone, 1);
   const eventsResult = state.company.status === "active"
-    ? await supabase.rpc("get_effective_punch_events", {
+    ? await supabase.rpc("get_effective_punch_events_with_work_date", {
       p_company_id: membership.company_id,
       p_member_id: membership.role === "admin" ? null : membership.id,
       p_start: start,
@@ -2808,15 +2945,39 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
     }
     if (formType === "create-schedule") {
       if (!state.company) throw new Error("Empresa não selecionada.");
-      const workingDays = values.getAll("working_days").map(Number);
+      const patternType = String(values.get("pattern_type"));
+      const shiftDurationMinutes = Math.round(Number(values.get("shift_duration_hours")) * 60);
+      if (!Number.isInteger(shiftDurationMinutes) || shiftDurationMinutes < 60 || shiftDurationMinutes > 1440) {
+        throw new Error("A duração da jornada deve ficar entre 1 e 24 horas.");
+      }
+      const workingDays = patternType === "cycle"
+        ? [0, 1, 2, 3, 4, 5, 6]
+        : [...new Set(values.getAll("working_days").map(Number))];
       if (!workingDays.length) throw new Error("Selecione ao menos um dia de trabalho.");
+      const cycleWorkDays = patternType === "cycle" ? Number(values.get("cycle_work_days")) : null;
+      const cycleRestDays = patternType === "cycle" ? Number(values.get("cycle_rest_days")) : null;
+      const cycleStartDate = patternType === "cycle" ? String(values.get("cycle_start_date")) : null;
+      if (patternType === "cycle" && (
+        !Number.isInteger(cycleWorkDays) || !Number.isInteger(cycleRestDays)
+        || cycleWorkDays! < 1 || cycleWorkDays! > 31
+        || cycleRestDays! < 1 || cycleRestDays! > 31
+        || cycleWorkDays! + cycleRestDays! > 35
+        || !/^\d{4}-\d{2}-\d{2}$/.test(cycleStartDate ?? "")
+      )) {
+        throw new Error("Informe dias de trabalho, dias de folga e a data do primeiro plantão do ciclo.");
+      }
+      const startTime = String(values.get("start_time"));
       const { error } = await supabase.from("work_schedules").insert({
         company_id: state.company.id,
         name: String(values.get("name")).trim(),
-        start_time: String(values.get("start_time")),
-        end_time: String(values.get("end_time")),
+        start_time: startTime,
+        end_time: endTimeForDuration(startTime, shiftDurationMinutes),
+        shift_duration_minutes: shiftDurationMinutes,
         break_duration_minutes: Number(values.get("break_duration_minutes")),
         working_days: workingDays,
+        cycle_work_days: cycleWorkDays,
+        cycle_rest_days: cycleRestDays,
+        cycle_start_date: cycleStartDate,
       });
       if (error) throw error;
       navigateToView("schedules");
@@ -2830,14 +2991,38 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       if (!scheduleId || !state.schedules.some((schedule) => schedule.id === scheduleId)) {
         throw new Error("A jornada selecionada não foi encontrada. Atualize a página e tente novamente.");
       }
-      const workingDays = [...new Set(values.getAll("working_days").map(Number))];
+      const patternType = String(values.get("pattern_type"));
+      const shiftDurationMinutes = Math.round(Number(values.get("shift_duration_hours")) * 60);
+      if (!Number.isInteger(shiftDurationMinutes) || shiftDurationMinutes < 60 || shiftDurationMinutes > 1440) {
+        throw new Error("A duração da jornada deve ficar entre 1 e 24 horas.");
+      }
+      const workingDays = patternType === "cycle"
+        ? [0, 1, 2, 3, 4, 5, 6]
+        : [...new Set(values.getAll("working_days").map(Number))];
       if (!workingDays.length) throw new Error("Selecione ao menos um dia de trabalho.");
+      const cycleWorkDays = patternType === "cycle" ? Number(values.get("cycle_work_days")) : null;
+      const cycleRestDays = patternType === "cycle" ? Number(values.get("cycle_rest_days")) : null;
+      const cycleStartDate = patternType === "cycle" ? String(values.get("cycle_start_date")) : null;
+      if (patternType === "cycle" && (
+        !Number.isInteger(cycleWorkDays) || !Number.isInteger(cycleRestDays)
+        || cycleWorkDays! < 1 || cycleWorkDays! > 31
+        || cycleRestDays! < 1 || cycleRestDays! > 31
+        || cycleWorkDays! + cycleRestDays! > 35
+        || !/^\d{4}-\d{2}-\d{2}$/.test(cycleStartDate ?? "")
+      )) {
+        throw new Error("Informe dias de trabalho, dias de folga e a data do primeiro plantão do ciclo.");
+      }
+      const startTime = String(values.get("start_time"));
       const { error } = await supabase.from("work_schedules").update({
         name: String(values.get("name")).trim(),
-        start_time: String(values.get("start_time")),
-        end_time: String(values.get("end_time")),
+        start_time: startTime,
+        end_time: endTimeForDuration(startTime, shiftDurationMinutes),
+        shift_duration_minutes: shiftDurationMinutes,
         break_duration_minutes: Number(values.get("break_duration_minutes")),
         working_days: workingDays,
+        cycle_work_days: cycleWorkDays,
+        cycle_rest_days: cycleRestDays,
+        cycle_start_date: cycleStartDate,
       }).eq("company_id", state.company.id).eq("id", scheduleId);
       if (error) throw error;
       state.editingScheduleId = null;
@@ -3438,6 +3623,26 @@ root.addEventListener("click", (event) => {
 
 root.addEventListener("change", (event) => {
   const target = event.target as HTMLInputElement | HTMLSelectElement;
+  if (target instanceof HTMLSelectElement && target.matches("[data-schedule-pattern]")) {
+    const form = target.closest<HTMLFormElement>("form");
+    const isCycle = target.value === "cycle";
+    const weeklyFields = form?.querySelector<HTMLElement>("[data-schedule-weekly]");
+    const cycleFields = form?.querySelector<HTMLElement>("[data-schedule-cycle]");
+    if (weeklyFields) {
+      weeklyFields.hidden = isCycle;
+      weeklyFields.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
+        input.disabled = isCycle;
+      });
+    }
+    if (cycleFields) {
+      cycleFields.hidden = !isCycle;
+      cycleFields.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
+        input.disabled = !isCycle;
+        input.required = isCycle;
+      });
+    }
+    return;
+  }
   const badgeMemberId = target.dataset.badgeUpload;
   if (badgeMemberId && target instanceof HTMLInputElement && target.files?.[0]) {
     void uploadBadgePhoto(badgeMemberId, target.files[0], target);
