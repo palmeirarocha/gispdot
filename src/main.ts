@@ -3275,6 +3275,13 @@ async function registerPunch(type: PunchType, selfieBlob: Blob | null = null): P
   });
   if (error) {
     console.error("Punch registration failed", error);
+    if (error.message === "invalid_punch_transition") {
+      await refreshWorkspace();
+      if (!state.feedbackType) {
+        feedback("As marcações mudaram desde a última atualização. Confira a próxima etapa exibida antes de tentar novamente.", "error");
+      }
+      return;
+    }
     feedback(displayError(error, "Não foi possível registrar o ponto."), "error");
     for (const button of buttons) {
       button.disabled = false;
