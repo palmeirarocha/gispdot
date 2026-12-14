@@ -1549,9 +1549,6 @@ function timesheetDays(): TimesheetDay[] {
         && !events.some((event) => event.event_type === "break_end")) {
         anomalies.push("Retorno do intervalo não registrado");
       }
-      if (dateKey < currentDate && !["exit", "overtime_end"].includes(events.at(-1)?.event_type ?? "")) {
-        anomalies.push("Saída não registrada");
-      }
       if (schedule) {
         const scheduledStart = schedule.start_time.slice(0, 5);
         const scheduledEnd = schedule.end_time.slice(0, 5);
@@ -1572,6 +1569,14 @@ function timesheetDays(): TimesheetDay[] {
       }
     } else if (expectedWorkDay && !events.length && dateKey < currentDate) {
       anomalies.push("Jornada prevista sem marcações");
+    }
+    if (
+      dateKey < currentDate
+      && events.length
+      && !["exit", "overtime_end"].includes(events.at(-1)?.event_type ?? "")
+      && !anomalies.includes("Saída não registrada")
+    ) {
+      anomalies.push("Saída não registrada");
     }
     const minutes = workedMinutes(events);
     const extraMinutes = overtimeMinutes(events, schedule, dateKey, timezone);
@@ -1804,8 +1809,7 @@ function adjustmentsView(): string {
         ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>`
         : `<section class="adjustment-day-list">${days.map((day) => {
           const adjustments = state.attendanceAdjustments.filter((item) => item.work_date === day.dateKey);
-          const needsMissingPunch = day.expectedWorkDay !== false
-            && day.anomalies.some((anomaly) => anomaly.includes("não registrada") || anomaly.includes("sem marcações"))
+          const needsMissingPunch = day.anomalies.some((anomaly) => anomaly.includes("não registrada") || anomaly.includes("sem marcações"))
             && !state.timesheetCorrections.some((item) => !item.punch_event_id
               && item.status === "pending"
               && item.work_date === day.dateKey);
@@ -1870,7 +1874,7 @@ async function loadTimesheet(): Promise<void> {
   const [eventsResult, correctionsResult, adjustmentsResult, signaturesResult, fingerprintResult] = await Promise.all([
     supabase.rpc("get_effective_punch_events_with_work_date", {
       p_company_id: state.company.id,
-      p_member_id: state.selectedMembership?.role === "admin" ? member.id : null,
+      p_member_id: member.id,
       p_start: eventStart,
       p_end: eventEnd,
     }),
