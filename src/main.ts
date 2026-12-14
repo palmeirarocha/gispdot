@@ -1779,7 +1779,7 @@ function timesheetView(): string {
           ${state.attendanceAdjustments.some((adjustment) => adjustment.status === "accepted") ? `<section class="accepted-adjustments"><h3>Lançamentos aceitos</h3>${state.attendanceAdjustments.filter((adjustment) => adjustment.status === "accepted").map((adjustment) => `<div class="adjustment-event"><span>${escapeHtml(dateLabelForKey(adjustment.work_date, state.company!.timezone))} · ${escapeHtml(adjustmentLabels[adjustment.adjustment_type])} · ${escapeHtml(durationLabel(adjustment.minutes))}</span><small>${escapeHtml(adjustment.reason)}</small></div>`).join("")}</section>` : ""}
           <p class="timesheet-disclaimer">“HE para revisão” é uma apuração operacional de minutos, não calcula adicional, pagamento ou saldo legal. Valide regras aplicáveis com a assessoria de RH/jurídica. O aceite eletrônico simples não equivale a assinatura certificada nem substitui documento trabalhista validado.</p>
         </section>`;
-  return `${heading("Espelho de ponto", "Consulte os horários do mês e o aceite do espelho.")}${filter}${state.timesheetError && !member ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>` : ""}${report}${member && !state.timesheetLoading && !state.timesheetError && (member.user_id === state.user?.id || isAdmin) ? timesheetSignatureView(member) : ""}`;
+  return `${heading("Espelho de ponto", "Consulte os horários do mês e o aceite do espelho.")}${filter}${state.timesheetError && !member ? `<div class="alert error">${escapeHtml(state.timesheetError)}</div>` : ""}${report}${member && !state.timesheetLoading && !state.timesheetError ? timesheetCorrectionsView(member) : ""}${member && !state.timesheetLoading && !state.timesheetError && (member.user_id === state.user?.id || isAdmin) ? timesheetSignatureView(member) : ""}`;
 }
 
 function timesheetFilters(member: Membership | undefined, isAdmin: boolean, includeExport: boolean): string {
@@ -3536,7 +3536,7 @@ root.addEventListener("click", (event) => {
   const viewButton = target.closest<HTMLElement>("[data-view]");
   if (viewButton && (
     state.selectedMembership?.role === "admin"
-    || (viewButton.dataset.view === "overview" && state.isPlatformSuperadmin)
+    || viewButton.dataset.view === "overview"
     || viewButton.dataset.view === "profile"
     || viewButton.dataset.view === "timesheet"
     || (viewButton.dataset.view === "adjustments" && canManageOccurrences())
