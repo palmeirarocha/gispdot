@@ -2333,23 +2333,33 @@ async function loadWorkspace(membership: Membership): Promise<void> {
     }
   }
   const [start, end] = dayRange(state.company.timezone, 1);
-  const eventsResult = state.company.status === "active"
-    ? await supabase.rpc("get_effective_punch_events_with_work_date", {
-      p_company_id: membership.company_id,
-      p_member_id: membership.role === "admin" ? null : membership.id,
-      p_start: start,
-      p_end: end,
-    })
-    : { data: [], error: null };
-  if (eventsResult.error) {
-    console.error("Could not load today's punch events", eventsResult.error);
+  const [eventsResult, openEventsResult] = state.company.status === "active"
+    ? await Promise.all([
+      supabase.rpc("get_effective_punch_events_with_work_date", {
+        p_company_id: membership.company_id,
+        p_member_id: membership.role === "admin" ? null : membership.id,
+        p_start: start,
+        p_end: end,
+      }),
+      supabase.rpc("get_open_punch_events_with_work_date", {
+        p_company_id: membership.company_id,
+        p_member_id: membership.role === "admin" ? null : membership.id,
+      }),
+    ])
+    : [{ data: [], error: null }, { data: [], error: null }];
+  if (eventsResult.error || openEventsResult.error) {
+    console.error("Could not load current punch events", eventsResult.error, openEventsResult.error);
     state.loading = false;
-    state.feedback = "Não foi possível carregar as marcações de hoje.";
+    state.feedback = "Não foi possível carregar as marcações e a jornada em andamento.";
     state.feedbackType = "error";
     renderWorkspace();
     return;
   }
-  state.events = (eventsResult.data ?? []) as PunchEvent[];
+  const eventsById = new Map<string, PunchEvent>();
+  for (const event of [...(eventsResult.data ?? []), ...(openEventsResult.data ?? [])] as PunchEvent[]) {
+    eventsById.set(event.id, event);
+  }
+  state.events = [...eventsById.values()].sort((left, right) => left.happened_at.localeCompare(right.happened_at));
   await loadPunchSelfieUrls(state.events);
   state.loading = false;
   state.feedback = photoLoadWarning ? "Algumas fotos de crachá não puderam ser carregadas. Confira as políticas do Storage no Supabase." : "";
