@@ -186,8 +186,11 @@ tr:last-child td { border-bottom: 0; }
 .platform-actions, .platform-form-actions { display: flex; align-items: center; gap: 10px; }
 .platform-actions { flex-wrap: wrap; }
 .platform-config-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.platform-config-form[data-form="save-meta-whatsapp-config"] > * { grid-column: 1 / -1; }
 .platform-form-actions { grid-column: 1 / -1; justify-content: space-between; }
 .platform-form-actions small, .platform-note { color: var(--muted); font-size: 11px; }
+.platform-template-list { margin-top: 20px; }
+.platform-template-list h3 { margin: 0; font-size: 15px; }
 .whatsapp-link-code { display: inline-block; margin: 6px 0; font-size: 18px; font-weight: 700; letter-spacing: .08em; }
 .whatsapp-qr { display: grid; justify-items: start; gap: 8px; margin: 14px 0; }
 .whatsapp-qr img { width: min(280px, 100%); border: 1px solid var(--line); border-radius: 12px; background: #fff; }

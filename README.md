@@ -92,6 +92,29 @@ Trate CPF, documentos, endereço, dados bancários e salário como dados pessoai
 
 A migração `20261130193100_add_platform_admin_and_company_controls.sql` cria o papel global de superadmin, a configuração protegida da Uazapi e os controles de ativação das empresas. Aplique todas as migrações no Supabase antes de publicar a nova versão.
 
+#### WhatsApp Cloud API oficial da Meta
+
+A migração `20261216204500_add_meta_whatsapp_cloud_api.sql` adiciona as credenciais criptografadas da Meta e a seleção manual do provedor. A API oficial usa Graph API `v27.0`; a Uazapi continua disponível e pode ser selecionada manualmente como alternativa. Não há failover automático. O webhook do provedor inativo confirma o recebimento sem processar mensagens, evitando que os dois provedores registrem a mesma conversa.
+
+Publique as Edge Functions depois de aplicar a migração:
+
+```sh
+npx supabase db push --remote
+npx supabase functions deploy whatsapp-cloud-admin
+npx supabase functions deploy whatsapp-cloud-api
+npx supabase functions deploy uazapi-webhook
+```
+
+Mantenha `UAZAPI_CONFIG_ENCRYPTION_KEY` nos secrets das Edge Functions; ela protege os tokens, o App Secret e o token de verificação com AES-GCM. Configure também `GISP_DOT_APP_URL=https://ponto.netbits.com.br` e, se necessário, `GISP_DOT_ALLOWED_ORIGINS` com as outras origens HTTPS do frontend. Não coloque credenciais Meta em variáveis `VITE_*`, no Cloudflare Pages ou no Git.
+
+Na **Administração global**, informe Phone Number ID, WABA ID, token de acesso, App Secret e um token de verificação aleatório com 20 a 256 caracteres. O token de acesso precisa incluir `whatsapp_business_messaging` e `whatsapp_business_management`, além do acesso ao número e WABA correspondentes. Os segredos não são devolvidos ao navegador. Use **Testar credenciais**, depois **Inscrever webhook na WABA**. Para ativar a Meta como principal, use **Ativar Meta como principal**, que testa o número, inscreve o app na WABA e muda o provedor ativo.
+
+No Meta for Developers, configure a URL de callback apresentada na tela, informe o mesmo token de verificação e assine o campo `messages` no produto WhatsApp do App. O endpoint `whatsapp-cloud-api` não exige JWT porque a Meta não envia a sessão Supabase; o GET valida o desafio e as notificações POST são autenticadas pela assinatura HMAC `X-Hub-Signature-256` calculada com o App Secret. Ativar o provedor na aplicação não substitui a configuração do callback e da inscrição do campo no painel Meta.
+
+A tela permite consultar os modelos existentes e enviar os três modelos utilitários sugeridos (`gisp_ponto_registrado`, `gisp_correcao_espelho` e `gisp_jornada_pendente`) para avaliação. A Meta decide a aprovação; somente modelos aprovados podem ser usados em mensagens modelo fora da janela de atendimento. O recebimento de comandos de ponto usa o número de telefone vinculado pelo colaborador. Remetentes sem número telefônico disponível no evento não podem ser associados automaticamente; esse fluxo não usa identificadores BSUID.
+
+Para mudar de volta, conecte a instância Uazapi, configure o webhook e selecione **Usar Uazapi como reserva ativa** na administração global. A troca é manual: verifique o provedor ativo antes de cada mudança. A Uazapi não processa eventos quando a Meta está selecionada.
+
 O superadmin não é criado pelo cadastro público. Primeiro crie/ative a conta normalmente; depois, no **SQL Editor** do Supabase, promova explicitamente o usuário confiável:
 
 ```sql

@@ -111,6 +111,17 @@ Deno.serve(async (request) => {
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  const { data: providerConfig, error: providerError } = await adminClient
+    .from("platform_whatsapp_cloud_config")
+    .select("active_provider")
+    .eq("singleton", true)
+    .maybeSingle();
+  if (providerError) {
+    console.error("Could not load active WhatsApp provider", providerError.code);
+    return jsonResponse({ error: "provider_read_failed" }, 500);
+  }
+  if (providerConfig?.active_provider === "meta") return jsonResponse({ received: true, provider_inactive: true });
+
   const { data: integration, error: integrationError } = await adminClient.from("platform_integrations")
     .select("base_url,whatsapp_instance_token_ciphertext,whatsapp_instance_token_iv")
     .eq("integration_key", "uazapi")

@@ -29,6 +29,12 @@ verify_jwt = true
 [functions.uazapi-webhook]
 verify_jwt = false
 
+[functions.whatsapp-cloud-api]
+verify_jwt = false
+
+[functions.whatsapp-cloud-admin]
+verify_jwt = true
+
 [functions.sign-timesheet]
 verify_jwt = true
 

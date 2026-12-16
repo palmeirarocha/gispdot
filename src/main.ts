@@ -25,6 +25,31 @@ type PlatformCompany = {
   member_count: number;
 };
 type PlatformConfig = { base_url: string; token_configured: boolean };
+type MetaWhatsAppConfig = {
+  configured: boolean;
+  phone_number_id: string;
+  waba_id: string;
+  graph_api_version: string;
+  access_token_configured: boolean;
+  app_secret_configured: boolean;
+  webhook_verify_token_configured: boolean;
+  active_provider: "meta" | "uazapi";
+  waba_subscribed_at: string | null;
+  webhook_url: string;
+};
+type MetaWhatsAppTemplate = {
+  id: string;
+  name: string;
+  status: string;
+  category: string;
+  language: string;
+};
+
+function isMetaWhatsAppTemplate(value: unknown): value is MetaWhatsAppTemplate {
+  if (!value || typeof value !== "object") return false;
+  const template = value as Record<string, unknown>;
+  return ["id", "name", "status", "category", "language"].every((key) => typeof template[key] === "string");
+}
 type UazapiInstance = {
   instance_exists: boolean;
   instance_name: string | null;
@@ -187,6 +212,9 @@ type AppState = {
   isPlatformSuperadmin: boolean;
   platformCompanies: PlatformCompany[];
   platformConfig: PlatformConfig;
+  metaWhatsAppConfig: MetaWhatsAppConfig;
+  metaWhatsAppTemplates: MetaWhatsAppTemplate[];
+  metaWhatsAppBusy: boolean;
   uazapiInstance: UazapiInstance;
   uazapiBusy: boolean;
   platformLoading: boolean;
@@ -239,6 +267,20 @@ const state: AppState = {
   isPlatformSuperadmin: false,
   platformCompanies: [],
   platformConfig: { base_url: "", token_configured: false },
+  metaWhatsAppConfig: {
+    configured: false,
+    phone_number_id: "",
+    waba_id: "",
+    graph_api_version: "v27.0",
+    access_token_configured: false,
+    app_secret_configured: false,
+    webhook_verify_token_configured: false,
+    active_provider: "uazapi",
+    waba_subscribed_at: null,
+    webhook_url: "",
+  },
+  metaWhatsAppTemplates: [],
+  metaWhatsAppBusy: false,
   uazapiInstance: {
     instance_exists: false,
     instance_name: null,
@@ -1953,12 +1995,55 @@ function downloadTimesheetCsv(): void {
   URL.revokeObjectURL(url);
 }
 
+function metaWhatsAppCard(): string {
+  const config = state.metaWhatsAppConfig;
+  const isActive = config.active_provider === "meta";
+  const status = isActive ? pill("Provedor principal", "green")
+    : config.configured ? pill("Meta configurada · inativa", "orange") : pill("Não configurada", "orange");
+  const configuredSecrets = [
+    config.access_token_configured ? "Token de acesso" : "",
+    config.app_secret_configured ? "App Secret" : "",
+    config.webhook_verify_token_configured ? "Token de verificação" : "",
+  ].filter(Boolean).join(" · ") || "Credenciais não configuradas";
+  const templates = state.metaWhatsAppTemplates.length
+    ? `<div class="table-wrap"><table><thead><tr><th>MODELO</th><th>IDIOMA</th><th>CATEGORIA</th><th>STATUS META</th></tr></thead><tbody>${state.metaWhatsAppTemplates.map((template) => {
+      const approved = template.status === "APPROVED";
+      return `<tr><td><strong>${escapeHtml(template.name)}</strong></td><td>${escapeHtml(template.language)}</td><td>${escapeHtml(template.category)}</td><td>${pill(template.status, approved ? "green" : "orange")}</td></tr>`;
+    }).join("")}</tbody></table></div>`
+    : `<p class="platform-note">Os três modelos sugeridos ainda não foram consultados ou enviados. O envio é feito explicitamente abaixo; a Meta decide se aprova.</p>`;
+  return `<section class="card"><div class="card-heading"><div><h2>WhatsApp Cloud API oficial · Meta Graph ${escapeHtml(config.graph_api_version)}</h2><p>Integração oficial usando Phone Number ID, WABA ID e credenciais guardadas criptografadas no Supabase.</p></div>${status}</div>
+    ${config.configured ? `<p>Phone Number ID: <strong>${escapeHtml(config.phone_number_id)}</strong> · WABA ID: <strong>${escapeHtml(config.waba_id)}</strong></p><p>Credenciais: ${escapeHtml(configuredSecrets)}${config.waba_subscribed_at ? ` · WABA inscrita em ${escapeHtml(new Date(config.waba_subscribed_at).toLocaleString("pt-BR"))}` : ""}</p>` : `<p>Configure as credenciais Meta para preparar a API oficial. A versão Graph é fixada em ${escapeHtml(config.graph_api_version)}.</p>`}
+    <form class="platform-config-form" data-form="save-meta-whatsapp-config">
+      <div class="form-grid">
+        <div class="field"><label for="meta-phone-number-id">Phone Number ID</label><input class="input" id="meta-phone-number-id" name="phone_number_id" inputmode="numeric" pattern="[0-9]{5,32}" value="${escapeHtml(config.phone_number_id)}" required></div>
+        <div class="field"><label for="meta-waba-id">WhatsApp Business Account ID (WABA ID)</label><input class="input" id="meta-waba-id" name="waba_id" inputmode="numeric" pattern="[0-9]{5,32}" value="${escapeHtml(config.waba_id)}" required></div>
+      </div>
+      <div class="field"><label for="meta-access-token">Token de acesso Meta</label><input class="input" id="meta-access-token" name="access_token" type="password" autocomplete="new-password" placeholder="${config.access_token_configured ? "Deixe vazio para manter o token atual" : "Token de usuário do sistema com permissões WhatsApp"}" ${config.access_token_configured ? "" : "required"}></div>
+      <div class="form-grid">
+        <div class="field"><label for="meta-app-secret">App Secret da Meta</label><input class="input" id="meta-app-secret" name="app_secret" type="password" autocomplete="new-password" placeholder="${config.app_secret_configured ? "Deixe vazio para manter o App Secret atual" : "App Secret do Meta App"}" ${config.app_secret_configured ? "" : "required"}></div>
+        <div class="field"><label for="meta-webhook-verify-token">Token de verificação do webhook</label><input class="input" id="meta-webhook-verify-token" name="webhook_verify_token" type="password" autocomplete="new-password" minlength="20" maxlength="256" pattern="[A-Za-z0-9._~-]{20,256}" placeholder="${config.webhook_verify_token_configured ? "Deixe vazio para manter o token atual" : "Crie um segredo aleatório de 20 a 256 caracteres"}" ${config.webhook_verify_token_configured ? "" : "required"}></div>
+      </div>
+      <div class="platform-form-actions"><small>Nenhuma credencial é devolvida à interface. Os segredos são criptografados com AES-GCM no servidor. Nunca cole tokens no chat nem os use em variáveis VITE_*. Configure UAZAPI_CONFIG_ENCRYPTION_KEY nos secrets das Edge Functions.</small><button class="button primary" type="submit">Salvar configuração Meta</button></div>
+    </form>
+    ${config.webhook_url ? `<div class="alert"><strong>Callback para Meta for Developers:</strong><br><code>${escapeHtml(config.webhook_url)}</code><p>Use este endereço, o mesmo token de verificação informado acima e assine o campo <code>messages</code> no produto WhatsApp do Meta App. O webhook valida o cabeçalho X-Hub-Signature-256 com o App Secret.</p></div>` : ""}
+    <div class="platform-actions">
+      <button class="button" type="button" data-action="test-meta-whatsapp" ${state.metaWhatsAppBusy || !config.configured ? "disabled" : ""}>Testar credenciais</button>
+      <button class="button" type="button" data-action="subscribe-meta-webhook" ${state.metaWhatsAppBusy || !config.configured ? "disabled" : ""}>Inscrever webhook na WABA</button>
+      <button class="button primary" type="button" data-action="activate-meta-whatsapp" ${state.metaWhatsAppBusy || !config.configured || isActive ? "disabled" : ""}>Ativar Meta como principal</button>
+      <button class="button subtle" type="button" data-action="refresh-meta-templates" ${state.metaWhatsAppBusy || !config.configured ? "disabled" : ""}>Atualizar modelos</button>
+      <button class="button" type="button" data-action="submit-meta-templates" ${state.metaWhatsAppBusy || !config.configured ? "disabled" : ""}>Enviar 3 modelos sugeridos à Meta</button>
+    </div>
+    <section class="platform-template-list"><div class="card-heading"><div><h3>Modelos de mensagem</h3><p>Confirmação de ponto, proposta de correção do espelho e jornada sem saída. A aprovação depende da Meta.</p></div></div>${templates}</section>
+  </section>`;
+}
+
 function uazapiInstanceCard(): string {
   const instance = state.uazapiInstance;
   const status = !instance.instance_exists
     ? pill("Instância não criada", "orange")
     : instance.connected ? pill("WhatsApp conectado", "green") : pill("WhatsApp desconectado", "orange");
-  return `<section class="card"><div class="card-heading"><div><h2>Instância global de WhatsApp</h2><p>Crie a instância, conecte o WhatsApp e configure o webhook de marcações.</p></div>${status}</div>
+  const isActive = state.metaWhatsAppConfig.active_provider === "uazapi";
+  return `<section class="card"><div class="card-heading"><div><h2>Uazapi · provedor de reserva</h2><p>A integração existente é mantida. A troca entre Uazapi e Meta é manual para evitar duplicidade de mensagens e batidas.</p></div>${isActive ? pill("Provedor principal ativo", "green") : status}</div>
     ${instance.instance_exists ? `<p>Instância: <strong>${escapeHtml(instance.instance_name ?? "gisp-dot-global")}</strong> · Webhook: ${instance.webhook_configured ? pill("Configurado", "green") : pill("Pendente", "orange")}</p>` : `<p>A instância será criada no servidor Uazapi e suas credenciais ficarão criptografadas no Supabase.</p>`}
     ${instance.connected && instance.phone_number ? `<p>Número conectado: <strong>+${escapeHtml(instance.phone_number)}</strong>${instance.profile_name ? ` · ${escapeHtml(instance.profile_name)}` : ""}</p>` : ""}
     ${instance.qrcode ? `<div class="whatsapp-qr"><img src="${escapeHtml(instance.qrcode)}" alt="QR code para conectar o WhatsApp"><p>Leia este QR code no WhatsApp em Aparelhos conectados.</p></div>` : ""}
@@ -1967,6 +2052,7 @@ function uazapiInstanceCard(): string {
       <button class="button primary" type="button" data-action="create-uazapi-instance" ${state.uazapiBusy || !state.platformConfig.token_configured ? "disabled" : ""}>${instance.instance_exists ? "Configurar webhook" : "Criar instância e webhook"}</button>
       <button class="button" type="button" data-action="connect-uazapi" ${state.uazapiBusy || !instance.instance_exists || instance.connected ? "disabled" : ""}>Gerar QR code</button>
       <button class="button subtle" type="button" data-action="refresh-uazapi-status" ${state.uazapiBusy || !instance.instance_exists ? "disabled" : ""}>Atualizar status</button>
+      <button class="button" type="button" data-action="activate-uazapi" ${state.metaWhatsAppBusy || !instance.instance_exists || !instance.connected || !instance.webhook_configured || isActive ? "disabled" : ""}>Ativar Uazapi como principal</button>
     </div>
     ${!state.platformConfig.token_configured ? `<p class="platform-note">Salve primeiro a URL e o token admintoken da Uazapi. A chave UAZAPI_CONFIG_ENCRYPTION_KEY deve estar configurada nos secrets das Edge Functions.</p>` : ""}
   </section>`;
@@ -1994,6 +2080,7 @@ function platformWorkspace(): string {
       <div class="platform-form-actions"><small>Salvar um novo token substitui o atual. Configure primeiro a chave de criptografia da Edge Function no Supabase.</small><button class="button primary" type="submit">Salvar configuração Uazapi</button></div>
     </form>
   </section>
+  ${metaWhatsAppCard()}
   ${uazapiInstanceCard()}
   <section class="card table-card platform-company-card"><div class="table-heading"><div><h2>Empresas cadastradas</h2><p>${state.platformCompanies.length} empresa(s)</p></div><button class="button" type="button" data-action="refresh-platform">Atualizar</button></div>
     <div class="table-wrap"><table><thead><tr><th>EMPRESA</th><th>VÍNCULOS</th><th>STATUS</th><th>MOTIVO DA SUSPENSÃO</th><th>AÇÃO</th></tr></thead><tbody>${companyRows || `<tr><td colspan="5"><div class="empty-state">Nenhuma empresa cadastrada.</div></td></tr>`}</tbody></table></div>
@@ -2006,24 +2093,38 @@ async function loadPlatformWorkspace(): Promise<void> {
   state.platformLoading = true;
   state.feedback = "";
   renderWorkspace();
-  const [companiesResult, configResult] = await Promise.all([
+  const [companiesResult, configResult, metaConfigResult] = await Promise.all([
     supabase.rpc("platform_list_companies"),
     supabase.functions.invoke("platform-config", { body: { action: "read" } }),
+    supabase.functions.invoke("whatsapp-cloud-admin", { body: { action: "read" } }),
   ]);
-  if (companiesResult.error || configResult.error) {
-    console.error("Could not load platform administration data", companiesResult.error, configResult.error);
-    state.feedback = "Não foi possível carregar a administração global. Confira as migrações e a publicação da Edge Function platform-config.";
+  if (companiesResult.error || configResult.error || metaConfigResult.error) {
+    console.error("Could not load platform administration data", companiesResult.error, configResult.error, metaConfigResult.error);
+    state.feedback = "Não foi possível carregar a administração global. Confira as migrações e a publicação das Edge Functions platform-config e whatsapp-cloud-admin.";
     state.feedbackType = "error";
   } else {
     const configData = configResult.data as PlatformConfig;
-    if (configResult.data?.error) {
-      state.feedback = String(configResult.data.message ?? "Não foi possível ler a configuração Uazapi.");
+    if (configResult.data?.error || metaConfigResult.data?.error) {
+      state.feedback = String(configResult.data?.message ?? metaConfigResult.data?.message ?? "Não foi possível ler as configurações de WhatsApp.");
       state.feedbackType = "error";
     } else {
+      const metaConfig = metaConfigResult.data as Partial<MetaWhatsAppConfig>;
       state.platformCompanies = companiesResult.data as PlatformCompany[];
       state.platformConfig = {
         base_url: configData.base_url ?? "",
         token_configured: Boolean(configData.token_configured),
+      };
+      state.metaWhatsAppConfig = {
+        configured: Boolean(metaConfig.configured),
+        phone_number_id: typeof metaConfig.phone_number_id === "string" ? metaConfig.phone_number_id : "",
+        waba_id: typeof metaConfig.waba_id === "string" ? metaConfig.waba_id : "",
+        graph_api_version: metaConfig.graph_api_version === "v27.0" ? "v27.0" : "v27.0",
+        access_token_configured: Boolean(metaConfig.access_token_configured),
+        app_secret_configured: Boolean(metaConfig.app_secret_configured),
+        webhook_verify_token_configured: Boolean(metaConfig.webhook_verify_token_configured),
+        active_provider: metaConfig.active_provider === "meta" ? "meta" : "uazapi",
+        waba_subscribed_at: typeof metaConfig.waba_subscribed_at === "string" ? metaConfig.waba_subscribed_at : null,
+        webhook_url: typeof metaConfig.webhook_url === "string" ? metaConfig.webhook_url : "",
       };
       if (state.platformConfig.token_configured) {
         const { data: instanceData, error: instanceError } = await supabase.functions.invoke("uazapi-admin", {
@@ -2077,6 +2178,74 @@ async function invokeUazapiAdmin(action: "create-instance" | "connect" | "status
   if (error) throw error;
   if (data?.error) throw new Error(data.message || "Não foi possível concluir a operação Uazapi.");
   return data as Record<string, unknown>;
+}
+
+async function invokeMetaWhatsAppAdmin(action: string, values: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  if (!supabase) throw new Error("Conexão com o Supabase indisponível.");
+  const { data, error } = await supabase.functions.invoke("whatsapp-cloud-admin", { body: { action, ...values } });
+  if (error instanceof FunctionsHttpError) {
+    const details = await error.context.json().catch(() => null) as { message?: string } | null;
+    throw new Error(details?.message || "A Meta recusou a operação. Confira as credenciais e permissões.");
+  }
+  if (error instanceof FunctionsRelayError) {
+    throw new Error("Não foi possível iniciar whatsapp-cloud-admin. Publique a Edge Function no Supabase.");
+  }
+  if (error instanceof FunctionsFetchError) {
+    throw new Error("Não foi possível conectar à Edge Function whatsapp-cloud-admin.");
+  }
+  if (error) throw error;
+  if (data?.error) throw new Error(data.message || "Não foi possível concluir a operação da API oficial.");
+  return data as Record<string, unknown>;
+}
+
+async function runMetaWhatsAppAdminAction(action: "test" | "subscribe" | "activate_meta" | "activate_uazapi" | "templates" | "submit_suggested_templates"): Promise<void> {
+  if (state.metaWhatsAppBusy || !state.isPlatformSuperadmin) return;
+  state.metaWhatsAppBusy = true;
+  state.feedback = "";
+  state.feedbackType = "";
+  renderWorkspace();
+  try {
+    const result = await invokeMetaWhatsAppAdmin(action);
+    if (action === "templates") {
+      state.metaWhatsAppTemplates = Array.isArray(result.templates)
+        ? result.templates.filter(isMetaWhatsAppTemplate).map((template) => ({
+          id: template.id,
+          name: template.name,
+          status: template.status,
+          category: template.category,
+          language: template.language,
+        }))
+        : [];
+      state.feedback = `Modelos Meta atualizados (${state.metaWhatsAppTemplates.length}).`;
+    } else if (action === "submit_suggested_templates") {
+      const results = Array.isArray(result.results) ? result.results as Array<{ name: string; status: string }> : [];
+      const submitted = results.filter((item) => item.status !== "already_exists" && item.status !== "error").length;
+      const failed = results.filter((item) => item.status === "error").length;
+      state.feedback = `${submitted} modelos enviados ou submetidos; ${results.length - submitted - failed} já existiam${failed ? `; ${failed} falharam` : ""}. Atualize a lista para consultar o estado na Meta.`;
+      state.feedbackType = failed ? "error" : "success";
+    } else if (action === "test") {
+      state.feedback = `Credenciais válidas${typeof result.display_phone_number === "string" && result.display_phone_number ? ` para ${result.display_phone_number}` : ""}.`;
+    } else if (action === "subscribe") {
+      state.feedback = "Webhook inscrito na WABA. Ainda confirme no Meta for Developers a URL de callback e o campo messages.";
+    } else {
+      state.metaWhatsAppConfig = {
+        ...state.metaWhatsAppConfig,
+        active_provider: action === "activate_meta" ? "meta" : "uazapi",
+        waba_subscribed_at: action === "activate_meta" ? new Date().toISOString() : state.metaWhatsAppConfig.waba_subscribed_at,
+      };
+      state.feedback = action === "activate_meta"
+        ? "Meta ativada como provedora principal. Confirme callback e assinatura de messages no Meta for Developers."
+        : "Uazapi ativada como provedora principal.";
+    }
+    if (action === "submit_suggested_templates" && state.feedbackType !== "error") state.feedbackType = "success";
+  } catch (error) {
+    console.error(`Meta WhatsApp admin action failed (${action})`, error);
+    state.feedback = errorText(error, "Não foi possível concluir a operação da API oficial.");
+    state.feedbackType = "error";
+  } finally {
+    state.metaWhatsAppBusy = false;
+    renderWorkspace();
+  }
 }
 
 async function runUazapiAdminAction(action: "create-instance" | "connect" | "status" | "setup-webhook"): Promise<void> {
@@ -2957,6 +3126,35 @@ async function handleForm(form: HTMLFormElement): Promise<void> {
       renderWorkspace();
       return;
     }
+    if (formType === "save-meta-whatsapp-config") {
+      if (!state.isPlatformSuperadmin) throw new Error("Somente um superadministrador pode alterar esta configuração.");
+      const accessToken = String(values.get("access_token") ?? "").trim();
+      const appSecret = String(values.get("app_secret") ?? "").trim();
+      const verifyToken = String(values.get("webhook_verify_token") ?? "").trim();
+      const result = await invokeMetaWhatsAppAdmin("save", {
+        phone_number_id: String(values.get("phone_number_id") ?? "").trim(),
+        waba_id: String(values.get("waba_id") ?? "").trim(),
+        access_token: accessToken,
+        app_secret: appSecret,
+        webhook_verify_token: verifyToken,
+      });
+      if (result.saved !== true) throw new Error("O servidor não confirmou o salvamento da configuração Meta.");
+      state.metaWhatsAppConfig = {
+        ...state.metaWhatsAppConfig,
+        configured: true,
+        phone_number_id: String(values.get("phone_number_id") ?? "").trim(),
+        waba_id: String(values.get("waba_id") ?? "").trim(),
+        graph_api_version: "v27.0",
+        access_token_configured: state.metaWhatsAppConfig.access_token_configured || Boolean(accessToken),
+        app_secret_configured: state.metaWhatsAppConfig.app_secret_configured || Boolean(appSecret),
+        webhook_verify_token_configured: state.metaWhatsAppConfig.webhook_verify_token_configured || Boolean(verifyToken),
+        webhook_url: typeof result.webhook_url === "string" ? result.webhook_url : state.metaWhatsAppConfig.webhook_url,
+      };
+      state.feedback = "Configuração Meta salva com segurança.";
+      state.feedbackType = "success";
+      renderWorkspace();
+      return;
+    }
     if (formType === "create-schedule") {
       if (!state.company) throw new Error("Empresa não selecionada.");
       const patternType = String(values.get("pattern_type"));
@@ -3615,6 +3813,18 @@ root.addEventListener("click", (event) => {
     void runUazapiAdminAction("connect");
   } else if (action === "refresh-uazapi-status" && state.isPlatformSuperadmin) {
     void runUazapiAdminAction("status");
+  } else if (action === "test-meta-whatsapp" && state.isPlatformSuperadmin) {
+    void runMetaWhatsAppAdminAction("test");
+  } else if (action === "subscribe-meta-webhook" && state.isPlatformSuperadmin) {
+    void runMetaWhatsAppAdminAction("subscribe");
+  } else if (action === "activate-meta-whatsapp" && state.isPlatformSuperadmin) {
+    void runMetaWhatsAppAdminAction("activate_meta");
+  } else if (action === "activate-uazapi" && state.isPlatformSuperadmin) {
+    void runMetaWhatsAppAdminAction("activate_uazapi");
+  } else if (action === "refresh-meta-templates" && state.isPlatformSuperadmin) {
+    void runMetaWhatsAppAdminAction("templates");
+  } else if (action === "submit-meta-templates" && state.isPlatformSuperadmin) {
+    void runMetaWhatsAppAdminAction("submit_suggested_templates");
   } else if (action === "refresh-whatsapp-link") {
     void loadWhatsappLinkStatus();
   } else if (action === "create-whatsapp-link") {
