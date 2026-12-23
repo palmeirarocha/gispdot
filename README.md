@@ -49,7 +49,7 @@ Se o site também for acessado por outro domínio (por exemplo, o `pages.dev` e 
 Se o convite falhar, a interface agora mostra o motivo informado pela função. Confira **Edge Functions → Logs** no Supabase e confirme:
 
 - A função `invite-member` está implantada no mesmo projeto das variáveis `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`.
-- O secret `GISP_DOT_APP_URL` aponta para a URL principal exata do site publicado, por exemplo `https://gispdot.pages.dev`.
+- O secret `GISP_DOT_APP_URL` aponta para a URL principal exata do site publicado, por exemplo `https://dot.gisp.com.br`.
 - O URL do site está na lista **Authentication → URL Configuration → Redirect URLs**.
 - SMTP está verificado e envia para o endereço de destino. Sem SMTP próprio, o limite do provedor padrão pode bloquear o convite.
 - A conta que envia o convite tem perfil de administradora ativa da empresa.
@@ -105,7 +105,7 @@ npx supabase functions deploy whatsapp-cloud-api
 npx supabase functions deploy uazapi-webhook
 ```
 
-Mantenha `UAZAPI_CONFIG_ENCRYPTION_KEY` nos secrets das Edge Functions; ela protege os tokens, o App Secret e o token de verificação com AES-GCM. Configure também `GISP_DOT_APP_URL=https://ponto.netbits.com.br` e, se necessário, `GISP_DOT_ALLOWED_ORIGINS` com as outras origens HTTPS do frontend. Não coloque credenciais Meta em variáveis `VITE_*`, no Cloudflare Pages ou no Git.
+Mantenha `UAZAPI_CONFIG_ENCRYPTION_KEY` nos secrets das Edge Functions; ela protege os tokens, o App Secret e o token de verificação com AES-GCM. Configure também `GISP_DOT_APP_URL=https://dot.gisp.com.br` e, se necessário, `GISP_DOT_ALLOWED_ORIGINS` com as outras origens HTTPS do frontend. Não coloque credenciais Meta em variáveis `VITE_*`, no Cloudflare Pages ou no Git.
 
 Na **Administração global**, informe Phone Number ID, WABA ID, token de acesso, App Secret e um token de verificação aleatório com 20 a 256 caracteres. O token de acesso precisa incluir `whatsapp_business_messaging` e `whatsapp_business_management`, além do acesso ao número e WABA correspondentes. Os segredos não são devolvidos ao navegador. Use **Testar credenciais**, depois **Inscrever webhook na WABA**. Para ativar a Meta como principal, use **Ativar Meta como principal**, que testa o número, inscreve o app na WABA e muda o provedor ativo.
 

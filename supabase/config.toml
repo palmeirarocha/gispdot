@@ -17,6 +17,16 @@ enabled = true
 [db.seed]
 enabled = false
 
+[auth]
+site_url = "https://dot.gisp.com.br"
+additional_redirect_urls = [
+  "https://dot.gisp.com.br/**",
+  "https://ponto.netbits.com.br/**",
+  "https://gispdot.pages.dev/**",
+  "http://localhost:5173/**",
+  "http://127.0.0.1:5173/**",
+]
+
 [functions.invite-member]
 verify_jwt = true
 
