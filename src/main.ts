@@ -515,6 +515,9 @@ const icon = {
   search: '<svg viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.3" stroke="currentColor" stroke-width="1.7"/><path d="m15.5 15.5 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
   profile: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20a7 7 0 0 1 14 0M18 5.5h2.5m-1.25-1.25v2.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3 19 6v5.5c0 4.5-2.8 7.7-7 9.5-4.2-1.8-7-5-7-9.5V6l7-3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+  alert: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 8.5v4.5m0 3.2h.01M10.3 4.4 3.4 16.5a2 2 0 0 0 1.7 3h13.8a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
 };
 
 const navItems: { id: View; label: string; symbol: keyof typeof icon }[] = [
@@ -784,7 +787,6 @@ function renderShell(content: string): void {
       </header>
       <main>${state.feedback ? `<div class="alert ${state.feedbackType}" style="margin-bottom:16px">${escapeHtml(state.feedback)}</div>` : ""}${content}</main>
     </div>
-    <div class="toast" id="toast" role="status" aria-live="polite"></div>
     ${selfieCaptureModal()}
   </div>`;
   protectAutofill();
@@ -1398,6 +1400,210 @@ function reportsView(): string {
     <div class="alert" style="margin-top:16px">Este é um resumo operacional inicial; ainda não substitui espelho de ponto ou relatório trabalhista validado.</div>`;
 }
 
+type LightboxInputConfig = {
+  label: string;
+  placeholder?: string;
+  initialValue?: string;
+  required?: boolean;
+  minLength?: number;
+  maxLength?: number;
+  helperText?: string;
+};
+
+type LightboxOptions = {
+  title: string;
+  eyebrow?: string;
+  description: string;
+  details?: string;
+  tone?: "primary" | "danger" | "warning";
+  confirmLabel: string;
+  cancelLabel?: string;
+  hideCancel?: boolean;
+  input?: LightboxInputConfig;
+};
+
+let activeLightboxCancel: (() => void) | null = null;
+
+function openLightbox(options: LightboxOptions): Promise<{ confirmed: boolean; value: string }> {
+  if (activeLightboxCancel) activeLightboxCancel();
+  return new Promise((resolve) => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const tone = options.tone ?? "primary";
+    const iconColor = tone === "danger" ? "red" : tone === "warning" ? "orange" : "";
+    const iconMarkup = tone === "primary" ? icon.shield : icon.alert;
+    const confirmClass = tone === "danger" ? "danger" : "primary";
+
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop lightbox-backdrop";
+    backdrop.setAttribute("role", "presentation");
+    backdrop.innerHTML = `<section class="lightbox-modal card" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" aria-describedby="lightbox-description">
+      <div class="lightbox-header">
+        <div class="lightbox-title-group">
+          <span class="metric-icon ${iconColor}" aria-hidden="true">${iconMarkup}</span>
+          <div>
+            ${options.eyebrow ? `<div class="eyebrow lightbox-eyebrow">${escapeHtml(options.eyebrow)}</div>` : ""}
+            <h2 id="lightbox-title">${escapeHtml(options.title)}</h2>
+          </div>
+        </div>
+        <button class="icon-button lightbox-close" type="button" aria-label="Fechar janela" data-lightbox-close>${icon.close}</button>
+      </div>
+      <div class="lightbox-body">
+        <p class="lightbox-description" id="lightbox-description">${escapeHtml(options.description)}</p>
+        ${options.details ? `<div class="lightbox-details">${escapeHtml(options.details)}</div>` : ""}
+        ${options.input ? `<div class="field lightbox-field">
+          <label for="lightbox-input">${escapeHtml(options.input.label)}</label>
+          <textarea class="input lightbox-textarea" id="lightbox-input" rows="3" ${options.input.maxLength ? `maxlength="${options.input.maxLength}"` : ""} placeholder="${escapeHtml(options.input.placeholder ?? "")}">${escapeHtml(options.input.initialValue ?? "")}</textarea>
+          ${options.input.helperText ? `<small class="lightbox-helper">${escapeHtml(options.input.helperText)}</small>` : ""}
+          <p class="lightbox-error" id="lightbox-error" role="alert" hidden></p>
+        </div>` : ""}
+      </div>
+      <div class="lightbox-actions">
+        ${options.hideCancel ? "" : `<button class="button" type="button" data-lightbox-cancel>${escapeHtml(options.cancelLabel ?? "Cancelar")}</button>`}
+        <button class="button ${confirmClass}" type="button" data-lightbox-confirm>${escapeHtml(options.confirmLabel)}</button>
+      </div>
+    </section>`;
+
+    document.body.appendChild(backdrop);
+
+    const dialog = backdrop.querySelector<HTMLElement>(".lightbox-modal")!;
+    const textarea = backdrop.querySelector<HTMLTextAreaElement>("#lightbox-input");
+    const errorEl = backdrop.querySelector<HTMLElement>("#lightbox-error");
+    const confirmBtn = backdrop.querySelector<HTMLButtonElement>("[data-lightbox-confirm]")!;
+    const cancelBtn = backdrop.querySelector<HTMLButtonElement>("[data-lightbox-cancel]");
+    const closeBtn = backdrop.querySelector<HTMLButtonElement>("[data-lightbox-close]")!;
+
+    let settled = false;
+    const finish = (confirmed: boolean, value = "") => {
+      if (settled) return;
+      settled = true;
+      activeLightboxCancel = null;
+      document.removeEventListener("keydown", onKeyDown, true);
+      backdrop.remove();
+      previousFocus?.focus({ preventScroll: true });
+      resolve({ confirmed, value });
+    };
+
+    activeLightboxCancel = () => finish(false);
+
+    const tryConfirm = () => {
+      if (!options.input || !textarea) {
+        finish(true);
+        return;
+      }
+      const trimmed = textarea.value.trim();
+      const minLen = options.input.minLength ?? (options.input.required ? 1 : 0);
+      const maxLen = options.input.maxLength ?? 500;
+      if ((options.input.required || trimmed.length > 0) && trimmed.length < minLen) {
+        if (errorEl) {
+          errorEl.textContent = minLen > 1
+            ? `Informe pelo menos ${minLen} caracteres.`
+            : "Preencha este campo para continuar.";
+          errorEl.hidden = false;
+        }
+        textarea.focus();
+        return;
+      }
+      if (trimmed.length > maxLen) {
+        if (errorEl) {
+          errorEl.textContent = `O texto deve ter no máximo ${maxLen} caracteres.`;
+          errorEl.hidden = false;
+        }
+        textarea.focus();
+        return;
+      }
+      finish(true, trimmed);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(false);
+        return;
+      }
+      if (event.key === "Enter" && textarea && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        tryConfirm();
+        return;
+      }
+      if (event.key === "Tab") {
+        const focusable = Array.from(
+          dialog.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+        );
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown, true);
+    textarea?.addEventListener("input", () => {
+      if (errorEl && !errorEl.hidden) errorEl.hidden = true;
+    });
+    confirmBtn.addEventListener("click", tryConfirm);
+    cancelBtn?.addEventListener("click", () => finish(false));
+    closeBtn.addEventListener("click", () => finish(false));
+
+    let pointerStartedOnBackdrop = false;
+    backdrop.addEventListener("pointerdown", (event) => {
+      pointerStartedOnBackdrop = event.target === backdrop;
+    });
+    backdrop.addEventListener("click", (event) => {
+      if (pointerStartedOnBackdrop && event.target === backdrop) finish(false);
+      pointerStartedOnBackdrop = false;
+    });
+
+    if (textarea) {
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    } else if (tone === "danger" && cancelBtn) {
+      cancelBtn.focus();
+    } else {
+      confirmBtn.focus();
+    }
+  });
+}
+
+async function confirmLightbox(options: Omit<LightboxOptions, "input">): Promise<boolean> {
+  const result = await openLightbox(options);
+  return result.confirmed;
+}
+
+async function promptLightbox(
+  options: LightboxOptions & { input: LightboxInputConfig },
+): Promise<string | null> {
+  const result = await openLightbox(options);
+  return result.confirmed ? result.value : null;
+}
+
+async function copyTextToClipboard(value: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  const helper = document.createElement("textarea");
+  helper.value = value;
+  helper.setAttribute("readonly", "");
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.appendChild(helper);
+  helper.select();
+  const copied = document.execCommand("copy");
+  helper.remove();
+  return copied;
+}
+
 function whatsappView(): string {
   const link = state.whatsappLinkStatus;
   const linkedPhone = link?.phone_number
@@ -1406,37 +1612,67 @@ function whatsappView(): string {
   const statusPill = state.whatsappLinkBusy
     ? pill("Verificando", "orange")
     : link?.linked ? pill("Número vinculado", "green") : pill("Número não vinculado", "orange");
+  const commandText = state.whatsappLinkCode ? `VINCULAR ${state.whatsappLinkCode.code}` : "";
+  const expiresLabel = state.whatsappLinkCode
+    ? new Date(state.whatsappLinkCode.expires_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    : "";
+  const waDirectUrl = state.whatsappLinkCode && link?.whatsapp_number
+    ? `https://wa.me/${encodeURIComponent(link.whatsapp_number.replace(/\D/g, ""))}?text=${encodeURIComponent(commandText)}`
+    : "";
   const linkCode = state.whatsappLinkCode
-    ? `<div class="alert success"><strong>Código temporário:</strong><code class="whatsapp-link-code">VINCULAR ${escapeHtml(state.whatsappLinkCode.code)}</code>
-        <p>Expira às ${escapeHtml(new Date(state.whatsappLinkCode.expires_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }))}. Envie o comando pelo WhatsApp que deseja vincular.</p></div>`
+    ? `<div class="whatsapp-code-panel" role="region" aria-label="Código temporário de vinculação">
+        <div class="whatsapp-code-header">
+          <span class="whatsapp-code-eyebrow">Código temporário de vínculo</span>
+          <span class="pill green">Expira às ${escapeHtml(expiresLabel)}</span>
+        </div>
+        <div class="whatsapp-code-box">
+          <code class="whatsapp-link-code" id="whatsapp-link-command">${escapeHtml(commandText)}</code>
+          <div class="whatsapp-code-actions">
+            <button class="button subtle whatsapp-copy-btn" type="button" data-action="copy-whatsapp-code">${icon.copy}<span>Copiar comando</span></button>
+            ${waDirectUrl ? `<a class="button primary whatsapp-open-link" href="${escapeHtml(waDirectUrl)}" target="_blank" rel="noopener noreferrer">${icon.phone}<span>Abrir no WhatsApp</span></a>` : ""}
+          </div>
+        </div>
+        <p class="whatsapp-code-hint">Envie este comando exato a partir do número de WhatsApp que você deseja vincular ao GISP Dot.</p>
+      </div>`
     : "";
   const destination = link?.whatsapp_number
-    ? `<strong>WhatsApp do GISP Dot:</strong> +${escapeHtml(link.whatsapp_number)}`
+    ? `<strong>+${escapeHtml(link.whatsapp_number)}</strong>`
     : `<span class="muted">O número oficial aparecerá aqui após a administração conectar a instância e atualizar o status.</span>`;
   return `${heading("Ponto via WhatsApp", "Vincule seu número com segurança e registre as etapas da jornada por mensagem.")}
-    <section class="card"><div class="card-heading"><div><h2>Vínculo deste acesso</h2><p>O código expira em 10 minutos e só pode ser usado uma vez.</p></div>${statusPill}</div>
-      <p>${link?.linked ? `Número associado: +${escapeHtml(linkedPhone)}` : "Nenhum número está associado a este acesso."}</p>
-      <p>${destination}</p>
-      ${link?.instance_ready && link.instance_connected ? "" : `<div class="alert">A instância global ainda não está pronta ou conectada. A administração precisa conectar o WhatsApp e configurar o webhook antes do vínculo.</div>`}
-      ${linkCode}
-      <div class="platform-actions">
-        <button class="button primary" type="button" data-action="create-whatsapp-link" ${state.whatsappLinkBusy || !link?.instance_ready || !link.instance_connected ? "disabled" : ""}>${link?.linked ? "Vincular outro número" : "Gerar código de vínculo"}</button>
-        ${link?.linked ? `<button class="button danger" type="button" data-action="revoke-whatsapp-link" ${state.whatsappLinkBusy ? "disabled" : ""}>Desvincular número</button>` : ""}
-        <button class="button subtle" type="button" data-action="refresh-whatsapp-link" ${state.whatsappLinkBusy ? "disabled" : ""}>Atualizar status</button>
-      </div>
-    </section>
-    <section class="card"><div class="card-heading"><div><h2>Comandos disponíveis</h2><p>Envie uma mensagem direta ao WhatsApp do GISP Dot.</p></div></div>
-      <div class="table-wrap"><table><thead><tr><th>COMANDO</th><th>AÇÃO</th></tr></thead><tbody>
-        <tr><td><code>ENTRADA</code></td><td>Iniciar a jornada</td></tr>
-        <tr><td><code>INTERVALO</code></td><td>Iniciar o intervalo</td></tr>
-        <tr><td><code>RETORNO</code></td><td>Voltar do intervalo</td></tr>
-        <tr><td><code>SAÍDA</code></td><td>Encerrar a jornada</td></tr>
-        <tr><td><code>INICIAR HE</code></td><td>Iniciar um bloco separado de horas extras após a saída normal</td></tr>
-        <tr><td><code>FIM HE</code></td><td>Encerrar o bloco de horas extras</td></tr>
-        <tr><td><code>AJUDA</code></td><td>Mostrar as opções</td></tr>
-      </tbody></table></div>
-      <p class="platform-note">Para HE contínua, registre a saída ao terminar o turno. Para HE separada, registre SAÍDA, faça o intervalo e use INICIAR HE ao retornar; use FIM HE no encerramento. As marcações seguem a mesma sequência do ponto web. O WhatsApp não envia localização GPS.</p>
-    </section>`;
+    <div class="grid">
+      <section class="card">
+        <div class="card-heading"><div><h2>Vínculo deste acesso</h2><p>O código expira em 10 minutos e só pode ser usado uma vez.</p></div>${statusPill}</div>
+        <div class="whatsapp-meta">
+          <div class="whatsapp-meta-row">
+            <span class="whatsapp-meta-label">Número associado</span>
+            <span class="whatsapp-meta-value">${link?.linked ? `<strong>+${escapeHtml(linkedPhone)}</strong>` : "Nenhum número está associado a este acesso."}</span>
+          </div>
+          <div class="whatsapp-meta-row">
+            <span class="whatsapp-meta-label">WhatsApp do GISP Dot</span>
+            <span class="whatsapp-meta-value">${destination}</span>
+          </div>
+        </div>
+        ${link?.instance_ready && link.instance_connected ? "" : `<div class="alert whatsapp-instance-alert">A instância global ainda não está pronta ou conectada. A administração precisa conectar o WhatsApp e configurar o webhook antes do vínculo.</div>`}
+        ${linkCode}
+        <div class="platform-actions whatsapp-card-actions">
+          <button class="button primary" type="button" data-action="create-whatsapp-link" ${state.whatsappLinkBusy || !link?.instance_ready || !link.instance_connected ? "disabled" : ""}>${link?.linked ? "Vincular outro número" : "Gerar código de vínculo"}</button>
+          ${link?.linked ? `<button class="button danger" type="button" data-action="revoke-whatsapp-link" ${state.whatsappLinkBusy ? "disabled" : ""}>Desvincular número</button>` : ""}
+          <button class="button subtle" type="button" data-action="refresh-whatsapp-link" ${state.whatsappLinkBusy ? "disabled" : ""}>Atualizar status</button>
+        </div>
+      </section>
+      <section class="card"><div class="card-heading"><div><h2>Comandos disponíveis</h2><p>Envie uma mensagem direta ao WhatsApp do GISP Dot.</p></div></div>
+        <div class="table-wrap"><table class="whatsapp-commands-table"><thead><tr><th>COMANDO</th><th>AÇÃO</th></tr></thead><tbody>
+          <tr><td><code>ENTRADA</code></td><td>Iniciar a jornada</td></tr>
+          <tr><td><code>INTERVALO</code></td><td>Iniciar o intervalo</td></tr>
+          <tr><td><code>RETORNO</code></td><td>Voltar do intervalo</td></tr>
+          <tr><td><code>SAÍDA</code></td><td>Encerrar a jornada</td></tr>
+          <tr><td><code>INICIAR HE</code></td><td>Iniciar um bloco separado de horas extras após a saída normal</td></tr>
+          <tr><td><code>FIM HE</code></td><td>Encerrar o bloco de horas extras</td></tr>
+          <tr><td><code>AJUDA</code></td><td>Mostrar as opções</td></tr>
+        </tbody></table></div>
+        <p class="platform-note">Para HE contínua, registre a saída ao terminar o turno. Para HE separada, registre SAÍDA, faça o intervalo e use INICIAR HE ao retornar; use FIM HE no encerramento. As marcações seguem a mesma sequência do ponto web. O WhatsApp não envia localização GPS.</p>
+      </section>
+    </div>`;
 }
 
 async function loadWhatsappLinkStatus(): Promise<void> {
@@ -1464,6 +1700,7 @@ async function createWhatsappLinkCode(): Promise<void> {
   state.whatsappLinkBusy = true;
   state.feedback = "";
   renderWorkspace();
+  let created = false;
   try {
     const { data, error } = await supabase.rpc("create_whatsapp_link_code", {
       p_member_id: membership.id,
@@ -1474,8 +1711,7 @@ async function createWhatsappLinkCode(): Promise<void> {
       throw new Error("O servidor não retornou um código de vínculo válido.");
     }
     state.whatsappLinkCode = { code: row.link_code, expires_at: row.expires_at };
-    state.feedback = "Código gerado. Envie o comando exibido para o WhatsApp do GISP Dot.";
-    state.feedbackType = "success";
+    created = true;
   } catch (error) {
     console.error("Could not create WhatsApp link code", error);
     state.feedback = errorText(error, "Não foi possível gerar o código de vínculo.");
@@ -1483,16 +1719,26 @@ async function createWhatsappLinkCode(): Promise<void> {
   } finally {
     state.whatsappLinkBusy = false;
     renderWorkspace();
+    if (created) showToast("Código gerado. Copie e envie o comando no WhatsApp.");
   }
 }
 
 async function revokeWhatsappLink(): Promise<void> {
   const membership = state.selectedMembership;
   if (!supabase || !membership || state.whatsappLinkBusy) return;
-  if (!window.confirm("Desvincular este número do ponto via WhatsApp?")) return;
+  const confirmed = await confirmLightbox({
+    eyebrow: "Ponto via WhatsApp",
+    title: "Desvincular este número?",
+    description: "Este número deixará de registrar ponto por mensagem neste acesso. Você poderá gerar um novo código e vincular novamente quando quiser.",
+    tone: "danger",
+    confirmLabel: "Desvincular número",
+    cancelLabel: "Cancelar",
+  });
+  if (!confirmed) return;
   state.whatsappLinkBusy = true;
   state.feedback = "";
   renderWorkspace();
+  let revoked = false;
   try {
     const { error } = await supabase.rpc("revoke_whatsapp_link", {
       p_member_id: membership.id,
@@ -1510,8 +1756,7 @@ async function revokeWhatsappLink(): Promise<void> {
       phone_number: null,
     };
     state.whatsappLinkCode = null;
-    state.feedback = "Número desvinculado.";
-    state.feedbackType = "success";
+    revoked = true;
   } catch (error) {
     console.error("Could not revoke WhatsApp link", error);
     state.feedback = errorText(error, "Não foi possível desvincular o número.");
@@ -1519,6 +1764,7 @@ async function revokeWhatsappLink(): Promise<void> {
   } finally {
     state.whatsappLinkBusy = false;
     renderWorkspace();
+    if (revoked) showToast("Número desvinculado com sucesso.");
   }
 }
 
@@ -2312,18 +2558,33 @@ async function updatePlatformCompanyStatus(companyId: string, nextStatus: "activ
   }
   let reason: string | null = null;
   if (nextStatus === "suspended") {
-    const enteredReason = window.prompt(`Informe o motivo da suspensão de “${company.company_name}” (mínimo 5 caracteres):`);
+    const enteredReason = await promptLightbox({
+      eyebrow: "Administração global",
+      title: `Suspender “${company.company_name}”?`,
+      description: "O registro de ponto, novos convites e o acesso operacional desta empresa serão bloqueados imediatamente.",
+      tone: "danger",
+      confirmLabel: "Suspender empresa",
+      input: {
+        label: "Motivo da suspensão",
+        placeholder: "Descreva o motivo para registro de auditoria...",
+        required: true,
+        minLength: 5,
+        maxLength: 500,
+        helperText: "Obrigatório · entre 5 e 500 caracteres.",
+      },
+    });
     if (enteredReason === null) return;
-    reason = enteredReason.trim();
-    if (reason.length < 5 || reason.length > 500) {
-      feedback("O motivo da suspensão deve ter entre 5 e 500 caracteres.", "error");
-      return;
-    }
+    reason = enteredReason;
+  } else {
+    const confirmed = await confirmLightbox({
+      eyebrow: "Administração global",
+      title: `Reativar “${company.company_name}”?`,
+      description: "O acesso operacional e o registro de ponto serão liberados novamente para a equipe desta empresa.",
+      tone: "primary",
+      confirmLabel: "Reativar empresa",
+    });
+    if (!confirmed) return;
   }
-  const confirmation = nextStatus === "suspended"
-    ? `Suspender “${company.company_name}”? O registro de ponto e o acesso operacional serão bloqueados.`
-    : `Reativar “${company.company_name}” e liberar novamente o acesso?`;
-  if (!window.confirm(confirmation)) return;
 
   const { error } = await supabase.rpc("set_company_status", {
     p_company_id: companyId,
@@ -2775,7 +3036,14 @@ async function removeBadgePhoto(memberId: string): Promise<void> {
     feedback("Você não tem permissão para remover esta foto.", "error");
     return;
   }
-  if (!window.confirm(`Remover a foto de crachá de ${member.full_name}?`)) return;
+  const confirmed = await confirmLightbox({
+    eyebrow: "Foto de crachá",
+    title: "Remover foto de crachá?",
+    description: `A foto de crachá de ${member.full_name} será desvinculada e removida.`,
+    tone: "danger",
+    confirmLabel: "Remover foto",
+  });
+  if (!confirmed) return;
 
   const photoPath = member.badge_photo_path;
   clearFeedback();
@@ -2824,10 +3092,16 @@ async function setScheduleActive(scheduleId: string, isActive: boolean): Promise
     feedback("A jornada selecionada não foi encontrada. Atualize a página e tente novamente.", "error");
     return;
   }
-  const confirmation = isActive
-    ? `Reativar a jornada “${schedule.name}” e permitir novos vínculos?`
-    : `Arquivar a jornada “${schedule.name}”? Os vínculos atuais e o histórico serão preservados.`;
-  if (!window.confirm(confirmation)) return;
+  const confirmed = await confirmLightbox({
+    eyebrow: "Gestão de jornadas",
+    title: isActive ? `Reativar jornada “${schedule.name}”?` : `Arquivar jornada “${schedule.name}”?`,
+    description: isActive
+      ? "Esta jornada voltará a ficar disponível para novos vínculos de colaboradores."
+      : "Os vínculos atuais e o histórico de ponto serão preservados, mas novos vínculos não poderão usar esta jornada.",
+    tone: isActive ? "primary" : "warning",
+    confirmLabel: isActive ? "Reativar jornada" : "Arquivar jornada",
+  });
+  if (!confirmed) return;
   const { error } = await supabase.from("work_schedules")
     .update({ is_active: isActive })
     .eq("company_id", state.company.id)
@@ -2844,12 +3118,34 @@ async function setScheduleActive(scheduleId: string, isActive: boolean): Promise
 
 async function reviewPunchCorrection(correctionId: string, decision: "accepted" | "rejected"): Promise<void> {
   if (!supabase || !state.user) return;
-  const label = decision === "accepted" ? "aceitar a correção" : "rejeitar a correção";
-  if (!window.confirm(`Confirmar ${label}? ${decision === "accepted" ? "O espelho passará a usar a marcação corrigida." : "O registro original será mantido."}`)) return;
-  const response = decision === "rejected"
-    ? window.prompt("Se desejar, informe o motivo da rejeição (opcional, até 500 caracteres):")
-    : null;
-  if (decision === "rejected" && response === null) return;
+  let response: string | null = null;
+  if (decision === "accepted") {
+    const confirmed = await confirmLightbox({
+      eyebrow: "Revisão de espelho",
+      title: "Aceitar correção de ponto?",
+      description: "O espelho mensal passará a usar a marcação corrigida, mantendo o registro original preservado para auditoria.",
+      tone: "primary",
+      confirmLabel: "Aceitar correção",
+    });
+    if (!confirmed) return;
+  } else {
+    const enteredReason = await promptLightbox({
+      eyebrow: "Revisão de espelho",
+      title: "Rejeitar correção de ponto?",
+      description: "A proposta será recusada e o registro original será mantido no espelho.",
+      tone: "danger",
+      confirmLabel: "Rejeitar correção",
+      input: {
+        label: "Motivo da rejeição (opcional)",
+        placeholder: "Se desejar, informe o motivo para a administração...",
+        required: false,
+        maxLength: 500,
+        helperText: "Opcional · até 500 caracteres.",
+      },
+    });
+    if (enteredReason === null) return;
+    response = enteredReason || null;
+  }
   const { error } = await supabase.rpc("review_punch_correction", {
     p_correction_id: correctionId,
     p_decision: decision,
@@ -2866,12 +3162,34 @@ async function reviewPunchCorrection(correctionId: string, decision: "accepted" 
 
 async function reviewAttendanceAdjustment(adjustmentId: string, decision: "accepted" | "rejected"): Promise<void> {
   if (!supabase || !state.user) return;
-  const label = decision === "accepted" ? "aceitar o lançamento" : "rejeitar o lançamento";
-  if (!window.confirm(`Confirmar ${label}?`)) return;
-  const response = decision === "rejected"
-    ? window.prompt("Se desejar, informe o motivo da rejeição (opcional, até 500 caracteres):")
-    : null;
-  if (decision === "rejected" && response === null) return;
+  let response: string | null = null;
+  if (decision === "accepted") {
+    const confirmed = await confirmLightbox({
+      eyebrow: "Revisão de espelho",
+      title: "Aceitar lançamento manual?",
+      description: "O lançamento proposto pela administração será aplicado ao seu espelho mensal.",
+      tone: "primary",
+      confirmLabel: "Aceitar lançamento",
+    });
+    if (!confirmed) return;
+  } else {
+    const enteredReason = await promptLightbox({
+      eyebrow: "Revisão de espelho",
+      title: "Rejeitar lançamento manual?",
+      description: "O lançamento proposto será recusado e não alterará seu espelho mensal.",
+      tone: "danger",
+      confirmLabel: "Rejeitar lançamento",
+      input: {
+        label: "Motivo da rejeição (opcional)",
+        placeholder: "Se desejar, informe o motivo para a administração...",
+        required: false,
+        maxLength: 500,
+        helperText: "Opcional · até 500 caracteres.",
+      },
+    });
+    if (enteredReason === null) return;
+    response = enteredReason || null;
+  }
   const { error } = await supabase.rpc("review_attendance_adjustment", {
     p_adjustment_id: adjustmentId,
     p_decision: decision,
@@ -2929,12 +3247,20 @@ async function signMonthlyTimesheet(includeLocation: boolean): Promise<void> {
     feedback("Somente o próprio colaborador pode registrar o aceite do espelho.", "error");
     return;
   }
-  const confirmation = "Confirmo que revisei o espelho deste mês e aceito o conteúdo identificado pelo hash exibido. O GISP Dot registrará a confirmação autenticada, o horário do servidor, o IP recebido pela plataforma e informações do navegador. "
+  const details = "O GISP Dot registrará a confirmação autenticada, o horário do servidor, o IP recebido pela plataforma e informações do navegador. "
     + (includeLocation
       ? "O navegador também solicitará a localização, se disponível; ela é opcional e a assinatura será registrada mesmo se for negada ou falhar. "
-      : "Optei por não compartilhar minha localização. ")
-    + "Entendo que este registro eletrônico não é uma assinatura qualificada ICP-Brasil e não garante, por si só, validade jurídica em qualquer contexto.";
-  if (!window.confirm(confirmation)) return;
+      : "Você optou por não compartilhar sua localização. ")
+    + "Este registro eletrônico não é uma assinatura qualificada ICP-Brasil e não garante, por si só, validade jurídica em qualquer contexto.";
+  const confirmed = await confirmLightbox({
+    eyebrow: "Aceite eletrônico",
+    title: "Confirmar espelho deste mês?",
+    description: "Confirmo que revisei o espelho deste mês e aceito o conteúdo identificado pelo hash exibido.",
+    details,
+    tone: "primary",
+    confirmLabel: "Confirmar aceite",
+  });
+  if (!confirmed) return;
   const location = includeLocation
     ? await captureSignatureLocation()
     : { latitude: null, longitude: null, accuracyMeters: null, status: "not_requested" as const };
@@ -3593,12 +3919,19 @@ function captureLocation(): Promise<LocationResult> {
 
 let toastTimer = 0;
 function showToast(message: string): void {
-  const toast = root.querySelector<HTMLDivElement>("#toast");
-  if (!toast) return;
+  let toast = document.getElementById("global-toast") as HTMLDivElement | null;
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "global-toast";
+    toast.className = "toast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    document.body.appendChild(toast);
+  }
   toast.textContent = message;
   toast.classList.add("show");
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toast.classList.remove("show"), 2800);
+  toastTimer = window.setTimeout(() => toast?.classList.remove("show"), 2800);
 }
 
 function loadCurrentViewData(): void {
@@ -3829,6 +4162,26 @@ root.addEventListener("click", (event) => {
     void loadWhatsappLinkStatus();
   } else if (action === "create-whatsapp-link") {
     void createWhatsappLinkCode();
+  } else if (action === "copy-whatsapp-code") {
+    if (state.whatsappLinkCode) {
+      const copyBtn = target.closest<HTMLButtonElement>("[data-action='copy-whatsapp-code']");
+      void copyTextToClipboard(`VINCULAR ${state.whatsappLinkCode.code}`).then((copied) => {
+        if (!copied) {
+          showToast("Não foi possível copiar automaticamente. Selecione o código acima.");
+          return;
+        }
+        if (copyBtn) {
+          const label = copyBtn.querySelector("span");
+          if (label) {
+            label.textContent = "Copiado!";
+            window.setTimeout(() => {
+              if (label.isConnected) label.textContent = "Copiar comando";
+            }, 2000);
+          }
+        }
+        showToast("Comando copiado. Envie no WhatsApp do GISP Dot.");
+      });
+    }
   } else if (action === "revoke-whatsapp-link") {
     void revokeWhatsappLink();
   } else if (action === "back-to-dashboard" && state.isPlatformSuperadmin) {
