@@ -19,11 +19,47 @@ function normalizeText(value: string): string {
     .trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
 }
 
+function isNonDirectJid(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed.endsWith("@g.us") || trimmed.endsWith("@newsletter") || trimmed.endsWith("@broadcast");
+}
+
 function phoneNumber(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const firstJidPart = value.split("@", 1)[0].split(":", 1)[0];
-  const digits = firstJidPart.replace(/\D/g, "");
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("@")) {
+    const [userPart, domainPart, ...extra] = trimmed.split("@");
+    if (!userPart || !domainPart || extra.length > 0) return null;
+    const domain = domainPart.toLowerCase();
+    if (domain !== "s.whatsapp.net" && domain !== "c.us") return null;
+    const digits = userPart.split(":", 1)[0].replace(/\D/g, "");
+    return /^[0-9]{10,15}$/.test(digits) ? digits : null;
+  }
+  const digits = trimmed.split(":", 1)[0].replace(/\D/g, "");
   return /^[0-9]{10,15}$/.test(digits) ? digits : null;
+}
+
+function lidIdentifier(value: unknown): { jid: string; digits: string | null } | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed.includes("@")) return null;
+  const [userPart, domainPart, ...extra] = trimmed.split("@");
+  if (!userPart || !domainPart || extra.length > 0 || domainPart.toLowerCase() !== "lid") return null;
+  const user = userPart.split(":", 1)[0].trim();
+  if (!/^[a-zA-Z0-9._-]{1,64}$/.test(user)) return null;
+  return {
+    jid: `${user}@lid`,
+    digits: /^[0-9]{10,15}$/.test(user) ? user : null,
+  };
+}
+
+function directChatJid(value: unknown): string | null {
+  if (typeof value !== "string" || !value.includes("@")) return null;
+  const phone = phoneNumber(value);
+  if (phone) return `${phone}@s.whatsapp.net`;
+  return lidIdentifier(value)?.jid ?? null;
 }
 
 function messageText(message: JsonRecord): string {
@@ -94,16 +130,56 @@ Deno.serve(async (request) => {
   const eventType = typeof body.EventType === "string" ? body.EventType.toLowerCase() : "";
   if (eventType !== "messages") return jsonResponse({ received: true });
 
+  const chat = isRecord(body.chat) ? body.chat : null;
   const message = isRecord(body.data) ? body.data
     : isRecord(body.message) ? body.message
       : body;
-  if (message.fromMe === true || message.isGroup === true) return jsonResponse({ received: true });
-  const sender = phoneNumber(message.sender) ?? phoneNumber(message.chatid);
+  if (
+    message.fromMe === true
+    || message.wasSentByApi === true
+    || message.isGroup === true
+    || chat?.wa_isGroup === true
+    || isNonDirectJid(message.chatid)
+    || isNonDirectJid(chat?.wa_chatid)
+    || message.messageType === "ReactionMessage"
+    || (typeof message.reaction === "string" && message.reaction.trim().length > 0)
+  ) {
+    return jsonResponse({ received: true });
+  }
+
+  const lid = lidIdentifier(message.sender_lid)
+    ?? lidIdentifier(message.sender)
+    ?? lidIdentifier(message.chatid)
+    ?? lidIdentifier(chat?.wa_chatlid)
+    ?? lidIdentifier(chat?.wa_chatid)
+    ?? lidIdentifier(body.sender_lid)
+    ?? lidIdentifier(body.chatlid);
+  const jidPhone = phoneNumber(message.sender_pn)
+    ?? phoneNumber(message.chatid)
+    ?? phoneNumber(message.sender)
+    ?? phoneNumber(chat?.wa_chatid)
+    ?? phoneNumber(body.sender_pn)
+    ?? phoneNumber(body.chatid);
+  const rawChatPhone = phoneNumber(chat?.phone);
+  const senderPhone = jidPhone
+    ?? (rawChatPhone && rawChatPhone !== lid?.digits ? rawChatPhone : null);
+  const sender = senderPhone ?? lid?.digits ?? null;
+
+  const replyCandidates = [
+    directChatJid(message.chatid),
+    directChatJid(chat?.wa_chatid),
+    senderPhone ? `${senderPhone}@s.whatsapp.net` : null,
+    lid?.jid ?? null,
+    directChatJid(message.sender_pn),
+    directChatJid(message.sender),
+  ];
+  const replyTargets = [...new Set(replyCandidates.filter((item): item is string => Boolean(item)))];
+
   const messageId = typeof message.messageid === "string" ? message.messageid
     : typeof message.id === "string" ? message.id : "";
   const receivedToken = typeof body.token === "string" ? body.token : "";
   const text = messageText(message);
-  if (!sender || !messageId || !receivedToken) {
+  if (!sender || !messageId || !receivedToken || replyTargets.length === 0) {
     console.error("Ignoring malformed Uazapi message event");
     return jsonResponse({ error: "invalid_message_event" }, 400);
   }
@@ -151,6 +227,25 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "invalid_instance_token" }, 401);
   }
 
+  if (senderPhone && lid?.digits && senderPhone !== lid.digits) {
+    const { data: existingPhoneLink, error: phoneLookupError } = await adminClient
+      .from("whatsapp_member_links")
+      .select("id")
+      .eq("phone_number", senderPhone)
+      .is("revoked_at", null)
+      .maybeSingle();
+    if (!phoneLookupError && !existingPhoneLink) {
+      const { error: healError } = await adminClient
+        .from("whatsapp_member_links")
+        .update({ phone_number: senderPhone })
+        .eq("phone_number", lid.digits)
+        .is("revoked_at", null);
+      if (healError) {
+        console.error("Could not migrate LID WhatsApp link to phone number", healError.code);
+      }
+    }
+  }
+
   const { action, linkCode } = parseCommand(text);
   const { data: result, error: processError } = (
     action === "overtime_start" || action === "overtime_end" || action === "help" || action === "unknown"
@@ -174,21 +269,49 @@ Deno.serve(async (request) => {
     ? result.response_text : "";
   if (!responseText) return jsonResponse({ received: true });
 
-  const baseUrl = typeof integration.base_url === "string" ? integration.base_url : "";
-  let sendResponse: Response;
+  const baseUrl = typeof integration.base_url === "string" ? integration.base_url.trim() : "";
+  if (!baseUrl) {
+    console.error("Uazapi base_url is missing");
+    return jsonResponse({ error: "configuration_read_failed" }, 500);
+  }
+
+  let sendEndpoint: URL;
   try {
-    sendResponse = await fetch(new URL("/send/text", `${baseUrl.replace(/\/+$/, "")}/`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", token: instanceToken },
-      body: JSON.stringify({ number: sender, text: responseText }),
-    });
+    sendEndpoint = new URL("send/text", `${baseUrl.replace(/\/+$/, "")}/`);
   } catch {
-    console.error("Could not send Uazapi reply", "network_error");
-    return jsonResponse({ error: "reply_delivery_failed" }, 502);
+    console.error("Invalid Uazapi base_url");
+    return jsonResponse({ error: "configuration_read_failed" }, 500);
   }
-  if (!sendResponse.ok) {
-    console.error("Uazapi reply failed", sendResponse.status);
-    return jsonResponse({ error: "reply_delivery_failed" }, 502);
+
+  for (let index = 0; index < replyTargets.length; index += 1) {
+    const target = replyTargets[index];
+    let sendResponse: Response;
+    try {
+      sendResponse = await fetch(sendEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", token: instanceToken },
+        body: JSON.stringify({ number: target, text: responseText }),
+      });
+    } catch {
+      console.error("Could not send Uazapi reply", "network_error");
+      return jsonResponse({ error: "reply_delivery_failed" }, 502);
+    }
+    if (sendResponse.ok) {
+      return jsonResponse({ received: true });
+    }
+    const errorPayload = await sendResponse.json().catch(() => null);
+    const errorKey = isRecord(errorPayload) && typeof errorPayload.error_key === "string"
+      ? errorPayload.error_key
+      : isRecord(errorPayload) && typeof errorPayload.error === "string"
+        ? errorPayload.error.slice(0, 120)
+        : "unknown_uazapi_error";
+    console.error("Uazapi reply failed", sendResponse.status, errorKey);
+
+    const canRetryAlternateTarget = index + 1 < replyTargets.length
+      && (sendResponse.status === 400 || sendResponse.status === 404 || sendResponse.status === 422 || sendResponse.status >= 500);
+    if (!canRetryAlternateTarget) {
+      return jsonResponse({ error: "reply_delivery_failed" }, 502);
+    }
   }
-  return jsonResponse({ received: true });
+  return jsonResponse({ error: "reply_delivery_failed" }, 502);
 });
