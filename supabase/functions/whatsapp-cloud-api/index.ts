@@ -30,17 +30,22 @@ function parseCommand(value: string): ProviderAction {
   const command = normalizeText(value);
   const linkMatch = /^VINCULAR(?:\s+([A-F0-9]{16}))?$/.exec(command);
   if (linkMatch) return { action: "link", linkCode: linkMatch[1] ?? null };
-  if (["ENTRADA", "INICIAR JORNADA"].includes(command)) return { action: "entry", linkCode: null };
-  if (["INTERVALO", "INICIAR INTERVALO"].includes(command)) return { action: "break_start", linkCode: null };
-  if (["RETORNO", "VOLTAR DO INTERVALO"].includes(command)) return { action: "break_end", linkCode: null };
-  if (["SAIDA", "ENCERRAR", "ENCERRAR JORNADA"].includes(command)) return { action: "exit", linkCode: null };
-  if (["INICIAR HE", "INICIO HORA EXTRA", "INICIAR HORA EXTRA"].includes(command)) {
+  if (["PONTO", "MENU", "MENU PONTO", "MENU DE PONTO", "BATER PONTO", "MARCAR PONTO", "REGISTRAR PONTO", "OPCOES DE PONTO"].includes(command)) {
+    return { action: "menu", linkCode: null };
+  }
+  if (["ENTRADA", "INICIAR JORNADA", "ENTRY"].includes(command)) return { action: "entry", linkCode: null };
+  if (["INTERVALO", "INICIAR INTERVALO", "BREAK_START"].includes(command)) return { action: "break_start", linkCode: null };
+  if (["RETORNO", "VOLTAR DO INTERVALO", "BREAK_END"].includes(command)) return { action: "break_end", linkCode: null };
+  if (["SAIDA", "ENCERRAR", "ENCERRAR JORNADA", "EXIT"].includes(command)) return { action: "exit", linkCode: null };
+  if (["INICIAR HE", "INICIO HORA EXTRA", "INICIAR HORA EXTRA", "OVERTIME_START"].includes(command)) {
     return { action: "overtime_start", linkCode: null };
   }
-  if (["FIM HE", "SAIDA HORA EXTRA", "ENCERRAR HORA EXTRA"].includes(command)) {
+  if (["FIM HE", "ENCERRAR HE", "SAIDA HORA EXTRA", "ENCERRAR HORA EXTRA", "OVERTIME_END"].includes(command)) {
     return { action: "overtime_end", linkCode: null };
   }
-  if (["AJUDA", "OPCOES", "MENU"].includes(command)) return { action: "help", linkCode: null };
+  if (["AJUDA", "OPCOES", "COMANDOS", "AJUDA EM TEXTO", "COMANDOS EM TEXTO", "HELP"].includes(command)) {
+    return { action: "help", linkCode: null };
+  }
   return { action: "unknown", linkCode: null };
 }
 
@@ -50,11 +55,17 @@ function messageText(message: JsonRecord): string {
   }
   if (message.type === "interactive" && isRecord(message.interactive)) {
     const interactive = message.interactive;
-    if (isRecord(interactive.button_reply) && typeof interactive.button_reply.title === "string") {
-      return interactive.button_reply.title;
+    if (isRecord(interactive.button_reply)) {
+      if (typeof interactive.button_reply.id === "string" && interactive.button_reply.id.trim()) {
+        return interactive.button_reply.id;
+      }
+      if (typeof interactive.button_reply.title === "string") return interactive.button_reply.title;
     }
-    if (isRecord(interactive.list_reply) && typeof interactive.list_reply.title === "string") {
-      return interactive.list_reply.title;
+    if (isRecord(interactive.list_reply)) {
+      if (typeof interactive.list_reply.id === "string" && interactive.list_reply.id.trim()) {
+        return interactive.list_reply.id;
+      }
+      if (typeof interactive.list_reply.title === "string") return interactive.list_reply.title;
     }
   }
   return "";
@@ -102,9 +113,9 @@ async function processMessage(
   messageId: string,
   sender: string,
   text: string,
-): Promise<{ responseText: string }> {
+): Promise<{ responseText: string; action: string; linked: boolean }> {
   const { action, linkCode } = parseCommand(text);
-  const result = action === "overtime_start" || action === "overtime_end" || action === "help" || action === "unknown"
+  const result = action === "overtime_start" || action === "overtime_end" || action === "help" || action === "menu" || action === "unknown"
     ? await adminClient.rpc("process_uazapi_extended_message", {
       p_message_id: messageId,
       p_sender_number: sender,
@@ -123,6 +134,8 @@ async function processMessage(
   const response = isRecord(result.data) ? result.data : {};
   return {
     responseText: typeof response.response_text === "string" ? response.response_text : "",
+    action,
+    linked: response.linked === true,
   };
 }
 
@@ -227,13 +240,59 @@ Deno.serve(async (request) => {
   }
 
   for (const message of messages) {
-    let response: { responseText: string };
+    let response: { responseText: string; action: string; linked: boolean };
     try {
       response = await processMessage(adminClient, message.id, message.sender, message.text);
     } catch {
       return jsonResponse({ error: "message_processing_failed" }, 500);
     }
     if (!response.responseText) continue;
+    const outboundPayload = response.action === "menu" && response.linked
+      ? {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: message.sender,
+        type: "interactive",
+        interactive: {
+          type: "list",
+          body: { text: response.responseText },
+          footer: { text: "GISP Dot · Ponto via WhatsApp" },
+          action: {
+            button: "Opções de ponto",
+            sections: [
+              {
+                title: "Jornada normal",
+                rows: [
+                  { id: "ENTRADA", title: "Entrada", description: "Iniciar a jornada de trabalho" },
+                  { id: "INTERVALO", title: "Intervalo", description: "Iniciar pausa para intervalo" },
+                  { id: "RETORNO", title: "Retorno", description: "Voltar do intervalo" },
+                  { id: "SAIDA", title: "Saída", description: "Encerrar o turno normal" },
+                ],
+              },
+              {
+                title: "Horas extras",
+                rows: [
+                  { id: "INICIAR HE", title: "Iniciar HE", description: "Iniciar bloco separado de horas extras" },
+                  { id: "FIM HE", title: "Fim HE", description: "Encerrar bloco de horas extras" },
+                ],
+              },
+              {
+                title: "Ajuda",
+                rows: [
+                  { id: "AJUDA", title: "Ajuda em texto", description: "Receber a lista de comandos por texto" },
+                ],
+              },
+            ],
+          },
+        },
+      }
+      : {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: message.sender,
+        type: "text",
+        text: { preview_url: false, body: response.responseText },
+      };
     let sendResponse: Response;
     try {
       sendResponse = await fetch(
@@ -244,13 +303,7 @@ Deno.serve(async (request) => {
             Authorization: `Bearer ${accessToken}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            messaging_product: "whatsapp",
-            recipient_type: "individual",
-            to: message.sender,
-            type: "text",
-            text: { preview_url: false, body: response.responseText },
-          }),
+          body: JSON.stringify(outboundPayload),
         },
       );
     } catch {

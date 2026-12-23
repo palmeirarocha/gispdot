@@ -1662,13 +1662,14 @@ function whatsappView(): string {
       </section>
       <section class="card"><div class="card-heading"><div><h2>Comandos disponíveis</h2><p>Envie uma mensagem direta ao WhatsApp do GISP Dot.</p></div></div>
         <div class="table-wrap"><table class="whatsapp-commands-table"><thead><tr><th>COMANDO</th><th>AÇÃO</th></tr></thead><tbody>
+          <tr><td><code>PONTO</code></td><td>Abrir menu interativo com a lista de opções</td></tr>
           <tr><td><code>ENTRADA</code></td><td>Iniciar a jornada</td></tr>
           <tr><td><code>INTERVALO</code></td><td>Iniciar o intervalo</td></tr>
           <tr><td><code>RETORNO</code></td><td>Voltar do intervalo</td></tr>
           <tr><td><code>SAÍDA</code></td><td>Encerrar a jornada</td></tr>
           <tr><td><code>INICIAR HE</code></td><td>Iniciar um bloco separado de horas extras após a saída normal</td></tr>
           <tr><td><code>FIM HE</code></td><td>Encerrar o bloco de horas extras</td></tr>
-          <tr><td><code>AJUDA</code></td><td>Mostrar as opções</td></tr>
+          <tr><td><code>AJUDA</code></td><td>Listar as opções disponíveis por texto</td></tr>
         </tbody></table></div>
         <p class="platform-note">Para HE contínua, registre a saída ao terminar o turno. Para HE separada, registre SAÍDA, faça o intervalo e use INICIAR HE ao retornar; use FIM HE no encerramento. As marcações seguem a mesma sequência do ponto web. O WhatsApp não envia localização GPS.</p>
       </section>

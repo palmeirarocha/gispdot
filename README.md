@@ -138,7 +138,7 @@ Depois de salvar URL/token, a tela global exibe a seção **Instância global de
 
 Cada colaborador deve abrir **Ponto via WhatsApp** já autenticado no GISP Dot, gerar um código e enviar `VINCULAR <código>` do número que deseja associar ao número do WhatsApp conectado ao GISP Dot. O código vence em 10 minutos e só pode ser usado uma vez. O colaborador pode desvincular o número pelo próprio painel; um mesmo número não pode ficar associado a dois acessos.
 
-Com o número vinculado, o bot aceita `ENTRADA`, `INTERVALO`, `RETORNO`, `SAÍDA`, `INICIAR HE`, `FIM HE` e `AJUDA` (também aceita comandos sem acento). O banco valida a sequência, a associação ativa e o estado da empresa; mensagens repetidas do webhook não duplicam marcações. O WhatsApp não coleta localização GPS. Essa integração exige uma conta/instância Uazapi ativa e conectada; confira **Edge Functions → Logs** se a criação ou entrega do webhook falhar.
+Com o número vinculado, o bot aceita `PONTO` (abre o menu interativo em lista com as opções), `ENTRADA`, `INTERVALO`, `RETORNO`, `SAÍDA`, `INICIAR HE`, `FIM HE` e `AJUDA` (lista as opções por texto), além de botões de resposta rápida na Uazapi e comandos sem acento. O banco valida a sequência, a associação ativa e o estado da empresa; mensagens repetidas do webhook não duplicam marcações. O WhatsApp não coleta localização GPS. Essa integração exige uma conta/instância Uazapi ativa e conectada; confira **Edge Functions → Logs** se a criação ou entrega do webhook falhar.
 
 Superadmins podem suspender ou reativar empresas. A suspensão bloqueia o registro de ponto, o acesso operacional e novos convites; motivo e alteração ficam registrados para auditoria. Para reativar, use novamente a tela global.
 
